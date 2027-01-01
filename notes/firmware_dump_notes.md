@@ -371,3 +371,16 @@
    - hidbuttons.xc 引板级键口 → `.off` 禁用；`-std=c++17` 不支持（用 c++14）
 3. **待观察**：xmap 警告 XS1_PORT_1I（tile1）TQ128 无引脚——USB FLAG0 映射，若实机 USB 枚举异常则 rev-B 调整 USB flag 组合
 4. 下一步：①xflash 打包（xflash --factory app.xe --boot-partition...→ 升级区镜像格式适配：先 xflash 生成标准 boot image，再按阶段 I 记录的 `image_crc --fix` 重算 w2 后走 dfu_flash 刷写；须用户确认）；②固件描述符换 JC AUDIO 身份（xua_conf.h VENDOR_ID/PRODUCT*/iManufacturer 串）；③实机 bring-up（首刷 USB 枚举 + 出声验证）
+
+### 阶段 VI 之二：DFU 镜像移植全链贯通（2027-01-01 午后）
+产物：`.temp\udp3ii_reva_dfu.bin`（119808B，sha256 acca91b2…5e715）。内容：rev-A 自研固件（身份 152A:88E2 "JC AUDIO UDP-3ii (rev-A)"，DFU_PID 0xD8E2 与原厂一致）双 tile + 厂商容器引导机完全保留。
+
+1. **镜像格式判定**：xflash 15.3 的 `-o` 直产物（65536B）与 `--factory-version 13.2 --upgrade`（57344B）都不是厂商容器血统（无 IMAGETAG_13 头）——厂商 119808 是 XTC13 工具链的 upgrade image 产物，15.3 已换 ABI。**最终路线：厂商容器流替换**（阶段 I 已实机验证的模式扩展）。
+2. **per-tile 提取**：`xobjdump --split .xe` → image_n0c0_2.elf（tile0=音频）+ image_n0c1_2.elf（tile1=USB）；32 位 ELF、空 PT_LOAD 需按 32 位头解析。每 tile 合并装载段：tile0 16596B（_start@0x40000）、tile1 32320B（_start@0x40000）——与厂商解压目标 0x40000 完全同构。
+3. **双 LZ 压缩**（回环+实装）：
+   - 块1流区 [0x7E2, 0x97E4)：复用 repack_firmware 压缩器（0xBA/0xA9/0xDF），tile0 → 12564B（占用 32%）
+   - 块2流区 [0xA0A0, 0x1D292)：新写 compress_b2（0xF6: len=(x>>5)+3 dist=(x&0x1F)*2；0xDF: len=(x>>6)+3 dist=((x&0x3F)+31)*2→**dist 上界 188** 非 146；0xDE: 3 字节 dist≤8190），tile1 → 21710B（28%）。find 阶段按 enc2_fit 收缩（长度分桶 3..10/3..6/3..18），emit 逐桶选型
+4. **容器组装**：双流 0x00 填充补满流区（0x00 非 marker，解压器输出尾 0 落 RAM 原零区）→ w2 重算 E2 CRC = 0x2dc2861f → 整镜像 bitrev → 119808B DFU 镜像
+5. **自检**：`dfu_flash.py` dry-run 全过（IMAGETAG_13/size=119600/w2 CRC OK/头+引导代码 0x0-0x7ac 与原厂逐字节一致）。与原厂镜像差异 114527B（两条流区全换）。
+6. 工具链沉淀：`.temp\port5~8.py`（移植流水线）；块2压缩器即 port7。下轮可整成 repo scripts。
+7. **待用户确认后**：`python dfu_flash.py <img> --execute --yes --verify-dump` 首刷 → USB 枚举/出声诊断；恢复通道（revert-factory + Gustard 20B1:3033 驱动）全程有效。
