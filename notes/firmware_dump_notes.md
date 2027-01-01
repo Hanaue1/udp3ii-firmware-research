@@ -357,3 +357,17 @@
 5. **成果**：`xmake rc=0，Build Complete，Built all configurations`；5 个配置 .xe 产出（bin/2AMi10o10xssxxx、2AMi16o16xxxaax、2AMi8o10mxsxxx、2AMi18o18mssaax、2ASi10o10xssxxx，各 ~3MB）；约束 tile[1] 262144 available/57980 used 提示参考设计仍有大裕量可放 DSP。xs3_math 的 undefined-ref 警告（XS3 汇编例程）不影响 USB audio。
 6. build216.sh（~/udp3ii_build/）为标准入口；下次直接 `ssh ubuntu@REDACTED-SERVER-IP 'bash ~/udp3ii_build/build216.sh'`。
 7. **下轮路线**：①按 dump 端口证据写定制 XN（1E=BCLK/1N+1O=I2S data/1P+4口=DSDCLK+SPDIF+USB在tile1——参照 xk-audio-216 XN 结构与 XU216-512-TQ128 pkg pin 表）；②lib_xua 加我们的 DSP（源码级：UserDSPProcess/或 0x40dac 对应 xua_audiohub.xc 采样点）；③编译→**xflash --factory-image 打包**（合法 w2 自动生成）→dfu_flash 刷入（须用户确认）。固件描述符定制（VID/PID/JC AUDIO 字串）同批。
+
+### 阶段 VI 之一：定制 XN rev-A 全绿（2027-01-01 中午）
+产物：work/app_usb_aud_xk_216_mc/src/core/udp3ii.xn（自制 XN，来自 dump 端口证据）+ bin/2AMxxo2xxxxx/app_usb_aud_xk_216_mc.xe（2.5MB，Build Complete，tile[1] 43456/262144 PASSED）。
+
+1. **XN rev-A 端口映射**（XU216-512-TQ128，tile0=音频/tile1=USB，与厂商固件一致）：
+   - tile0：SQI(1B/1C/4B，rev-B 备选 4E)、PLL_REF=1A、MCLK_IN=1F、I2S：BCLK=1E、LRCLK=1P、DAC0=1N；DSD：DAC0=1N/DAC1=1O/DSD_CLK=1P；I2C=4A（保留给 ES9038 配置）
+   - tile1：USB 组 1H/1J/1K/1I/1E/1F/1G/8A/8B（216-MC 同布局）+ MCLK_IN_USB=1L + MCLK_COUNT=16B（USB 异步反馈用）
+2. **构建机制四坑**（全解）：
+   - lib_xua main.xc 端口符号全走 `XN_SOURCE_FILES` 命令行注入（`xcc -x none <xn>`），**非 -D 宏**；XN 必须与 TARGET 同名并在 FULL_SOURCE_DIRS 内
+   - 216-MC 应用层 xua_conf.h 硬编码 I2S_CHANS_DAC=8 → **Makefile -DI2S_CHANS_DAC=2 -DI2S_CHANS_ADC=0 -DDSD_CHANS_DAC=0** 覆盖（应用层是 #ifndef 包装可覆盖；但注意库默认会拉 MCLK/USB 反馈口符号，需 XN 补 PORT_MCLK_IN/IN_USB/COUNT）
+   - **AudioHw 钩子双重定义**：lib_xua 自带 `src/core/user/audiohw/audiohw.c`（weak no-op，5 参签名 `AudioHwConfig(samFreq,mClk,dsdMode,samRes_DAC,samRes_ADC)`）；应用侧不要自写存根（签名不符即链接错误），bring-up 直接落库默认钩子
+   - hidbuttons.xc 引板级键口 → `.off` 禁用；`-std=c++17` 不支持（用 c++14）
+3. **待观察**：xmap 警告 XS1_PORT_1I（tile1）TQ128 无引脚——USB FLAG0 映射，若实机 USB 枚举异常则 rev-B 调整 USB flag 组合
+4. 下一步：①xflash 打包（xflash --factory app.xe --boot-partition...→ 升级区镜像格式适配：先 xflash 生成标准 boot image，再按阶段 I 记录的 `image_crc --fix` 重算 w2 后走 dfu_flash 刷写；须用户确认）；②固件描述符换 JC AUDIO 身份（xua_conf.h VENDOR_ID/PRODUCT*/iManufacturer 串）；③实机 bring-up（首刷 USB 枚举 + 出声验证）
