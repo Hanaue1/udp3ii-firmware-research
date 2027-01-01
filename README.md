@@ -1,4 +1,4 @@
-# UDP-3ii (XMOS XU216) 固件逆向与重建研究
+﻿# UDP-3ii (XMOS XU216) 固件逆向与重建研究
 
 [English summary below 中文部分]
 
@@ -57,4 +57,5 @@ Reverse-engineering study of the J.C Acoustics UDP-3ii USB-DAC/headphone amp (XM
 
 ## License / 声明
 
-原创脚本与笔记按仓库声明使用；**原厂固件相关内容（地址、结构描述）仅为研究记录，不构成任何再分发授权。** 再次强调：仅供研究使用 (research use only)。
+本仓库原创内容（脚本、工具、文档、笔记）以 **MIT License** 发布，见 [LICENSE](LICENSE)。
+**原厂固件相关内容（地址、结构描述）仅为研究记录，不构成任何再分发授权**；仓库不分发任何厂商二进制。再次强调：仅供研究使用（research use only）。
