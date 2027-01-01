@@ -508,3 +508,11 @@
 3. **Ghidra 静态验证（canonical ELF，sym_revc.py 定位）**：WatchdogTask@0x41478 / UserHostActive@0x40100 / __main__main_tile_0_task_WatchdogTask_0@0x41810（tile0 主 par 注入直接证据）/ g_wd_host_configured@0x4d27c（=dp+0x3614）；反编译与源码逐句对应：6×(cp+900=1e9 ticks) 定时 → dp+0x3614 非零即 return → flash_init → erase 轮询 → sswitch(6) 掩码 cp+0x44c=0x7FFFFFFF → 复位后死循环；launcher 0x41810 直接调 WatchdogTask。
 4. **Git 交接**：rev-C 全套构建/移植/仿真/审计脚本入仓（port_revc*.py 的服务器地址脱敏为 UDP3II_SERVER 环境变量）：firmware-rev-c/（源码+build+sim）、analysis/port-audit/、analysis/ghidra/sym_revc.py、notes/watchdog-sim-report.md、HANDOVER.md 交接手册、ARTIFACTS.md 哈希登记、scripts/flash_and_watch.ps1；笔记仓库版同步至阶段 VIII 并脱敏 IP。**服务器 IP 泄露事项随本轮交付一并上报用户**（旧 commit 的 notes 含明文 IP；选项：转私仓 / git filter-repo 重写历史 / 更换服务器 IP）。
 5. **服务器 /tmp 易失备份清单**（重启即失，重要锚点已固化到本地与仓库哈希登记）：/tmp/watchdog.xc.prod（产线源备份）、/tmp/wd_prod_rebuild.xe（重建 .xe）、/tmp/rsplit_revc/（canonical split）、/tmp/rsplit_revc2/（rebuild split）、/tmp/wdsim/（仿真台与日志）。
+
+### 阶段 VIII 补：刷写防护加固——L0/L2.5/L6 + 深砖判读（2027-01-02 续2）
+应用户"增加更多变砖防护"要求，在**不动 dfu_flash.py**（久经验证的工具不轻改）的前提下为 flash_and_watch.ps1 加三层防护：
+1. **L0 哈希闸门**：刷前强制镜像 SHA256 与内置登记表（= ARTIFACTS.md 三镜像指纹）或 -ExpectedHash 一致 + 尺寸 119808，不符直接拒绝刷写（防拿错文件/位腐）；登记表外的新镜像需显式 -ExpectedHash 或 -AllowUnknownHash。
+2. **L2.5 回读对账默认开启**：dfu_flash.py 的 --verify-dump（DFU Upload 回读机内镜像比对 SHA256）从可选项变为默认；canary（原厂系）必然可用，rev-C 视其 DFU server 尽力而为、回读失败不判砖。
+3. **CYCLING 判读 + 双 VID 监视**：监视范围从 VID_152A 扩到 VID_20B1（Gustard 工厂身份）；新增 FACTORY（152A 消失 + 20B1 出现 = 看门狗落工厂区的"确认"证据）与 CYCLING（≥2 次消失≈60s 周期 = 看门狗复位循环，即"擦除失败+USB 死"深砖特征）两种自动判读。
+4. **残余风险全景**（HANDOVER §8.3 同步更新）：rev-C 看门狗与 XUD 同 par 并行调度于独立核，rev-A 型 XUD 死锁不会饿死它；残余仅 crt0 级死机（镜像 CRC 仍有效 → 每次都进坏镜像）与"擦不动 flash + USB 死"组合，两者概率极低，唯一物理级兜底为 L6。
+5. **L6 离线救援**：CH341A 编程器 + SOIC8 测试夹（约 ¥30-60，需开盖）——深砖场景的唯一手段，建议机器寄回前提前采购备着。另：dfu_flash.py 仓库副本与工作区正本 md5 一致（439a0b75…）；.gitignore 增加 flash_watch_*.log（监视日志不入库）。

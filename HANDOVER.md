@@ -172,21 +172,28 @@ python <repo>\firmware-rev-c\build\port_revc2_rebuild.py
 - [ ] `dump\udp3ii_fw_upload_20261231_212250.bin` 三副本完好（本机/仓库私存/服务器），SHA256 复核
 - [ ] 用户已明确同意刷 rev-C（写明风险与回滚路径）
 
-**保险层（按顺序）**：
+**保险层（按顺序，L0/L2.5/L6 为 2027-01-02 新增）**：
 
+0. **L0 哈希闸门**（flash_and_watch.ps1 内置）：镜像 SHA256 必须与内置登记表（= `firmware-rev-c/ARTIFACTS.md`）或 `-ExpectedHash` 一致，尺寸必须 119808，否则拒绝刷写——防拿错文件/位腐。
 1. **L1 canary 重演**：先刷 `udp3ii_fw_patchtest_crc.bin`（原厂+1 字符串，曾实机验证）：
    `python scripts\dfu_flash.py dump\udp3ii_fw_patchtest_crc.bin --execute --yes`
    → 枚举+出声 = 整条 DFU/容器/boot 链路在修好的机器上仍健康。**失败则停，机器状态与固件无关，找售后**。
-2. **L2 监视刷写**：`scripts\flash_and_watch.ps1 -Image udp3ii_revc_dfu.bin`（90~150s USB 轮询，自动判读 SUCCESS/WATCHDOG/UNCLEAR，日志落盘）。
+2. **L2 监视刷写**：`scripts\flash_and_watch.ps1 -Image udp3ii_revc_dfu.bin`（USB 轮询；监视 VID_152A 与 VID_20B1 双身份；自动判读 SUCCESS / FACTORY / CYCLING / WATCHDOG? / UNCLEAR，日志落盘）。
+   - **L2.5 刷后回读对账**（脚本默认开启，`-NoVerifyDump` 关闭）：dfu_flash.py `--verify-dump` 以 DFU Upload 回读机内镜像比对 SHA256。canary（原厂系）必然可用；rev-C 视其 DFU server 响应尽力而为，回读失败不判砖。
 3. **L3 固件看门狗**（已在 rev-C 内）：60s 无 host configured → 擦升级镜像头扇区 → PLL 复位 → 落工厂区 → 原厂固件复活。见 §8。
 4. **L4 主机侧兜底**：`python scripts\dfu_flash.py --revert-factory --yes`（原厂固件活着时的软恢复通道）。
 5. **L5 终极回滚**：工厂区 Gustard（ROM 级，从未动过）——只要不物理损坏 flash，永远可回。
+6. **L6 离线救援（物理级，建议机器寄回前就备好件）**：CH341A 编程器 + SOIC8 测试夹（约 ¥30-60）——唯一覆盖深砖场景（升级镜像 CRC 有效 + USB 层死 + flash 擦不动，即 CYCLING 判读形态）的手段；需开盖夹 flash 芯片。
+
+**刷写日纪律**：台式机/交流电、系统不睡眠、设备直插主机口、刷写期间不动 USB；一次失败即停看日志，不连续重试。
 
 **刷后三种结局的判读表**：
 | 现象 | 结论 | 动作 |
 |---|---|---|
 | ≤5s 枚举出新设备，保持 | rev-C 成功 | usbview 抓描述符存档；进 bring-up |
 | t≈60-75s 设备消失/重枚举回原厂 | 看门狗触发（rev-C USB 层失败） | 保 `.log`；按 §4 复核 XN；迭代 rev-D |
+| 152A 消失后 VID_20B1 出现 | 看门狗触发并落 Gustard 工厂区（确认） | 同上；如需继续 DFU 可设 `UDP3II_API=gust` |
+| 设备以 ~60s 周期反复消失/重现 | CYCLING：复位循环（擦除失败或持续无 host），深砖特征 | 断电重上电一次；循环依旧 → L6 离线救援或再送修 |
 | 长期无变化 | 未刷入或早死 | 看 dfu 输出；插拔重试一次；再失败走 L4 |
 
 ---
@@ -209,8 +216,10 @@ python <repo>\firmware-rev-c\build\port_revc2_rebuild.py
 - **T4 复现性**：产线全量重建（watchdog.xc 恢复 md5 ccf9199d 后）→ 同一移植流水线 → DFU bin **SHA256 逐位一致**（0/119808 字节差，w2=86ec4b09）
 - **不可仿真项（如实声明）**：flash 芯片真实擦除、USB 主机真实枚举——留给实机 L1/L2 验证
 
-### 8.3 已知盲区
-若固件 bug 早于看门狗任务启动（crt0 级死机），看门狗自身也没起来——rev 系列历史无此形态（rev-A 死在更高层），列观察项。
+### 8.3 已知盲区（残余风险全景，2027-01-02 更新）
+1. **crt0 级死机**（看门狗未及调度）：rev-C 看门狗与 XUD 同在 `main par` 并行调度、独立核——rev-A 型 XUD 握手死锁**不会**饿死看门狗；残余窗口仅 crt0/全局初始化（毫秒级、纯 stock 代码）。该场景镜像 CRC 仍有效 → 每次启动进坏镜像 → 唯一兜底是 L6 离线救援。概率：极低。
+2. **擦除失败 + USB 层死组合**：看门狗 60s 复位但 flash 擦不动（镜像 CRC 始终有效）→ 设备 ~60s 周期复位循环 = flash_and_watch.ps1 的 CYCLING 判读。boot 每次都读 flash 且过 CRC（读通路必通），擦不动只可能是写保护/硬件故障 → 概率极低；发生即深砖，走 L6。
+3. 主机只供电不配置（纯充电口/部分集线器）60s 触发救援回原厂——设计内保守行为，非故障。
 
 ---
 
