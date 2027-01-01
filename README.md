@@ -19,9 +19,10 @@
 | III | **音频通路钉死**：输出主循环 0x40dac 定案、I2S 口=1N/1O、DSP 挂点锁定 | ✅ |
 | IV | 升级镜像 CRC（E2）算法破解；容量红线判定 → 转向源码重建路线 | ✅ |
 | V | **lib_xua 源码重建：云服务器构建环境全绿**（XTC 15.3.0 + 15 模块依赖树，5 配置 .xe 产出） | ✅ |
-| VI | 定制 XN 板文件 + 源码级 DSP 注入 + xflash 打包 + 实机验证 | 🚧 进行中 |
+| VI | 定制 XN 板文件（rev-A/rev-B）+ 实机验证 | ⚠️ rev-A 刷后 USB 静默（根因：TQ128 的 tile1 无引脚）；rev-B 对账发现端口错位，未刷 |
+| VII | **rev-C 交付**：端口表逐口对齐厂商 + 60s 看门狗自救 + 四重验证（xsim 行为/Ghidra 静态/构建复现 SHA256 逐位一致）+ HANDOVER 交接 | ✅ |
 
-详细过程（全部五阶段、含坑清单）见 [`notes/`](notes/)。
+详细过程（全部七阶段、含坑清单）见 [`notes/`](notes/)。
 
 ## 仓库结构
 
@@ -37,10 +38,13 @@ analysis/              逆向过程脚本（按方法论分组）
   ├─ lz-decoder/       bitrev/LZ 容器解码
   ├─ crc-crack/        E2 CRC 破解（LFSR 矩阵、假设检验、w1/w2 字段甄别）
   ├─ audio-path/       双 tile 端口审计、音频主循环猎手（pcm_hunt 系列）
-  ├─ ghidra/           Ghidra headless 批量反编译目标定位
-  ├─ dfu-probe/        vendor 通道黑盒探测
-  └─ capacity/         LZ 容量红线评估（46B 结论的来源）
+   ├─ ghidra/           Ghidra headless 批量反编译目标定位
+   ├─ port-audit/       对账①②：厂商 CRT 端口表提取与槽位审计
+   ├─ dfu-probe/        vendor 通道黑盒探测
+   └─ capacity/         LZ 容量红线评估（46B 结论的来源）
 server/                阶段 V 构建环境搭建指南（云服务器 + XTC 15.3.0）
+firmware-rev-c/        rev-C 自研固件：源码（XN/watchdog/user_main.h）+ build/ 构建移植流水线 + sim/ xsim 验证台 + ARTIFACTS 指纹登记
+HANDOVER.md            完整交接手册（新接手者必读）
 ```
 
 ## 关键发现摘要
@@ -50,10 +54,11 @@ server/                阶段 V 构建环境搭建指南（云服务器 + XTC 15
 3. **设备端 LZ 解压器**（0x9fc6）：三 token 0xBA/0xA9/0xDF + `marker+0x00` 转义；输出基址 0x40000。
 4. **音频输出主循环**（tile0 0x40dac）：样本 `in(chanend)` → dp+0x3a54/0x3a58 双声道缓存 → 软件位反转 → PORT_1N/1O 位敲 I2S；模式机含 DoP 拼装（0x05/0xFA marker、32 帧切换）与 DSD native。
 5. **容量红线**：升级区 LZ 流上限 38884B，原厂已用 38838B——余量 46B，装不下任何 vendor case + DSP，故转向源码重建。
+6. **厂商端口表（对账①②）**：USB FLAG=1E/1F/1G、MCLK_IN=1M、BCLK/DSD_CLK=1P、LRCLK/DSD_DAC1=1N、数据=1O、MCLK_COUNT=16B（CRT 24-init 表 + 反编译同型匹配双证据）；rev-C 据此逐口对齐并内置 60s 看门狗自救，四重验证全过（见 `firmware-rev-c/`）。
 
 ## English summary
 
-Reverse-engineering study of the J.C Acoustics UDP-3ii USB-DAC/headphone amp (XMOS XU216-512 dual-tile), plus a rebuild of the firmware from the open-source `lib_xua` stack. Milestones: DFU channel unlock, LZ container decode, E2 CRC algorithm recovered from `libstage2loader`, full audio-path identification (I2S master loop, DoP/DSD modes), and a green cross-compile environment (XTC 15.3.0 on a build server, 5 build configs). **For research and personal study only — no vendor binaries are redistributed here.**
+Reverse-engineering study of the J.C Acoustics UDP-3ii USB-DAC/headphone amp (XMOS XU216-512 dual-tile), plus a rebuild of the firmware from the open-source `lib_xua` stack. Milestones: DFU channel unlock, LZ container decode, E2 CRC algorithm recovered from `libstage2loader`, full audio-path identification (I2S master loop, DoP/DSD modes), and a green cross-compile environment (XTC 15.3.0 on a build server, 5 build configs). The **rev-C** firmware aligns every port with the vendor map and adds a 60-second boot watchdog (self-rescue back to the factory image); it passed four-fold verification (xsim behavioral, Ghidra static, bit-exact build reproduction). **For research and personal study only — no vendor binaries are redistributed here.**
 
 ## License / 声明
 

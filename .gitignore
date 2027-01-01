@@ -6,6 +6,8 @@
 *.gzf
 *.rep
 ghidra_*/
+# 本地敏感信息（含服务器 IP，不入库）
+LOCAL-ACCESS.md
 # 本地杂物
 __pycache__/
 *.pyc

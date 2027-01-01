@@ -341,7 +341,7 @@
 
 
 ### 阶段 V：lib_xua 源码重建——构建环境全绿（2027-01-01 上午）
-用户拍板路线 B 后：服务器构建方案（ubuntu@REDACTED-SERVER-IP，2C/2G/40G，免密 ed25519 已装）。
+用户拍板路线 B 后：服务器构建方案（ubuntu@<SERVER_IP>，2C/2G/40G，免密 ed25519 已装）。
 
 1. **工具链**：发现 layer_03.tar 实为完整 XTC 15.3.0（374MB：xcc/xmake/xsim/gtest…），此前只解过 xflash 等散件。解压至服务器 ~/udp3ii_build/toolchain。**注意：SetEnv 用 `$PWD` 须 cd 进目录 source，且不改 PATH，需手动 export PATH=$TOOL/bin:$PATH**（~/.bashrc 加了 alias xtc 亦可）。
 2. **模块依赖树 15 个全补齐**（坑全记录）：
@@ -355,7 +355,7 @@
 3. **基础构建设施**：xmake 走 toolchain/build/xcommon（`ln -s build/xcommon toolchain/xcommon`），XMOS_MAKE_PATH=toolchain 根。**新增模块后必须 rm .build_***（_iflag.rsp 缓存 include 列表）。
 4. **传输坑**：PS1 含中文必须 **UTF-8 带 BOM**；远端 shell 脚本走 **base64**（scp 的 CRLF 转换会把 echo 损成 cho）；ssh 远端双引号内别用带 | 的 grep -E。
 5. **成果**：`xmake rc=0，Build Complete，Built all configurations`；5 个配置 .xe 产出（bin/2AMi10o10xssxxx、2AMi16o16xxxaax、2AMi8o10mxsxxx、2AMi18o18mssaax、2ASi10o10xssxxx，各 ~3MB）；约束 tile[1] 262144 available/57980 used 提示参考设计仍有大裕量可放 DSP。xs3_math 的 undefined-ref 警告（XS3 汇编例程）不影响 USB audio。
-6. build216.sh（~/udp3ii_build/）为标准入口；下次直接 `ssh ubuntu@REDACTED-SERVER-IP 'bash ~/udp3ii_build/build216.sh'`。
+6. build216.sh（~/udp3ii_build/）为标准入口；下次直接 `ssh ubuntu@<SERVER_IP> 'bash ~/udp3ii_build/build216.sh'`。
 7. **下轮路线**：①按 dump 端口证据写定制 XN（1E=BCLK/1N+1O=I2S data/1P+4口=DSDCLK+SPDIF+USB在tile1——参照 xk-audio-216 XN 结构与 XU216-512-TQ128 pkg pin 表）；②lib_xua 加我们的 DSP（源码级：UserDSPProcess/或 0x40dac 对应 xua_audiohub.xc 采样点）；③编译→**xflash --factory-image 打包**（合法 w2 自动生成）→dfu_flash 刷入（须用户确认）。固件描述符定制（VID/PID/JC AUDIO 字串）同批。
 
 ### 阶段 VI 之一：定制 XN rev-A 全绿（2027-01-01 中午）
@@ -403,3 +403,108 @@
 2. **通路盘点结果：本机无任何 JTAG 资源**（无 XTAG/J-Link/FTDI 在册或断连历史；未装过 xtimecomposer）。软件侧已尽：设备写入只剩 JTAG 一条路。
 3. **xtag 刷写流程已备好**（XTAG 到货即用）：服务器 XTC 有 xflash/xrun；流程=xtalk JTAG 探测芯片→`xflash --write-all revb_dfu.bin 映射回升级区`（或 xrun RAM 验证后 xflash 固化）→断电重启。工厂区 Gustard 完整，任何失败都可 xflash --write-all 原厂 dump 全盘救回。
 4. 决策挂起：等 XTAG2 到货（用户暂未拍板购买）。
+### 恢复原厂能力调研（2027-01-02 早 · 用户询问）
+结论分三层（自弱到强）：
+1) **机身面板/说明书层：无任何"恢复出厂"功能**。UDP-3ii 说明书全文（PDF 转录 txt）无恢复/复位/重置/长按组合键条款；仅有驱动安装与 foobar2000 DSD 教程。设置项（滤波/亮度/输出模式）断电存 flash，但固件没有面板恢复入口。
+2) **USB DFU 层（原厂固件时代可用）**：lib_dfu 标配 `XMOS_DFU_REVERTFACTORY`（bRequest 0xF1，Thesycon 驱动≥2.66 以 H2D vendor 请求发出）——`dfu_flash.py --revert-factory` 即封装它的 PC 侧调用。它会**擦除升级区镜像并重启进工厂区**（Gustard）。首轮（跑原厂固件时）可用；但当日实测当前运行的 rev-A/实验固件拒绝（0xee000052），因其 DFU server 不认 Thesycon 的 flash 状态。该能力依赖"固件里 DFU server 存活"，当前静默态无效。
+3) **底层保底（不依赖任何固件，永远可用）**：flash 里厂区（Gustard 工厂镜像）从未被写过——boot ROM 永远能找到它启动。恢复手段按成本序：
+   a) **XTAG4+JTAG**（已在途）：xflash --write-all 直接整片写回原厂 dump（dump/udp3ii_fw_upload_20261231_212250.bin，SHA256 7b23c778…）——一步到位，也可只擦升级区让芯片直接落厂区
+   b) 机身断电（清 DFU RAM 标志）对"未写坏 flash"的情况有效（rev-A 刷入成功那次就是闪存健康的），但治不了 USB 悬空本身
+   c) 送修点 JTAG：同 a
+附：原厂固件源里也无 vendor 请求通道（笔记 line 146 证据），所以不存在"隐藏的工厂恢复命令"。
+
+### 阶段 VII：rev-C 构建全绿 + 看门狗交付（2027-01-02 · 免 XTAG 新路线 P0）
+背景：用户放弃 XTAG4（不愿焊接），路线改为"原厂修复 + DFU 刷写 + 看门狗自救"（路线 v2）。rev-C = 对账②端口表 + 60s 看门狗。
+1. **XN 换名（对账②修正表落地）**：`.temp\revc_patch.py`（服务器 /tmp/revc_patch.py 同份）。一处自纠错：初版漏改 LRCLK（rev-B 旧符号仍在 1P），`revc_fix_lrclk.py` 补至 1N。终版 21 行：1P=BCLK+DSD_CLK、1N=LRCLK+DSD_DAC1、1O=I2S_DAC0+DSD_DAC0、1M=MCLK_IN、FLAG0/1/2=1E/1F/1G、COUNT=16B、1L/1D 释放、flash 1B/1C/4E 不变——与厂商固件逐口一致。
+2. **看门狗实现（watchdog.c + watchdog.xc，app extensions 目录）**：
+   - 信号：UserHostActive(1)（覆盖 lib_xua weak 钩子 hostactive.c；XUA_Endpoint0 在 USB_SET_CONFIGURATION 且 wValue==1 时调用，742 行）→ 置 volatile flag（C 侧，无 XC 任务检查问题）
+   - 任务：USER_MAIN_CORES 注入 tile0（user_main.h 尾部），10s×6 轮询，60s 无 configured → 救援
+   - 救援动作 = 复刻 lib_dfu action_revert_factory：flash_init → flash_erase_sector_async(sector_size)（内部 fl_startImageReplace——**只擦现有升级镜像自身扇区，工厂区永不被触碰**，flash/quad/dfu_flash.c 92 行实证）→ read/write_sswitch_reg(6) PLL 复位重启 → 落工厂区 → Gustard 出厂固件复活，USB/DFU 恢复
+   - flag 读取走 asm ldw（xuduser.xc 读 g_currentConfig 的同款已验证模式）
+   - **XC volatile 坑**：volatile 全局不能放 .xc（"can only specify volatile on unsafe pointer target type"），拆 .c/.xc 两文件解决；构建 EXIT=0 + Build Complete
+3. **rev-C 镜像**：`.temp\udp3ii_revc_dfu.bin`，119808B，w2=86ec4b09，SHA256 9AAE8A1E…9CE49E8B。tile0 45628B（b1 压缩 31625/38884=81%），tile1 2474B。容器自检过：magic+引导段与原厂逐字节一致，仅流区/w1/w2 改写。**未刷任何设备，纯待命文件。**
+4. **自检断言修正记录**：原"尾部 0x1D292+ 一致"断言不成立——那是压缩流（b2）自然结尾段，我们写入的流比原厂短时尾巴前移 6 字节，设计内行为；正确锚点是 magic[0,4) + 引导段[0x0C,0x7E2)。port_revc2.py 已按此固化。
+5. **看门狗安全性推演（P0-6）**：
+   - 误触发代价 = 擦自己升级区重启落工厂区（回原厂），**不变砖**；最坏情形 = 用户正在播放时恰好重置（但触发条件是 60s 无 configured，播放中必然 configured → 条件互斥，除非主机全程断开 60s——那种状态下音频本来就是死的）
+   - 不触发条件：任一时刻进入过 configured 就永久退出看护（g_wd_host_configured 单向置位）= 断电重插/换主机不会重复看护
+   - flash_init 失败（理论罕见）→ wd_rescue_erase 直接 return，仅跳过 erase 不复位？否——看代码顺序 erase 后仍执行 wd_reset_device；erase 失败重启 = 落回现有 rev-C（无效镜像字头已坏的sector？未破——重启时 flash loader 验证升级区 CRC 失败 → 落工厂区）。两条路径殊途同归
+   - 局限（已知盲区，如实记录）：若固件 bug 在 **decouple/XUD 起来之前**就死机（如 crt0 层 bug），看门狗任务同样没起来，无保护——但此类 bug 在 rev-A/rev-B/C 系列中均未出现（rev-A 死在更高层），保持观察
+6. 待办：①机器取回后 P1 验收（枚举+出声+整片 dump）；②首刷 rev-C 前需用户确认；③bring-up 王牌仍是"描述符先行验证"（usbview 抓包对照）。
+7. **产物清单**：服务器 work/.../udp3ii.xn（rev-C）、src/extensions/watchdog.{c,xc}、src/core/user_main.h（+WatchdogTask）；本地 .temp/revc_*、port_revc*.py、`udp3ii_revc_dfu.bin`。
+
+### 风险登记册（FMEA）与预案总表（2027-01-02 · 对账②后、rev-B′ 构建前）
+路径四阶段：A=[XTAG 复活+RAM 试运行] → B=[固化 rev-B′] → C=[bring-up 出声] → D=[功能开发]。风险按 概率/后果/可诊断性/可恢复性（H/M/L）评级；恢复力底线=工厂区 Gustard 完整 + 原厂 dump 可整片写回。
+- **F1 音频不对（能枚举，无声/毛刺/左右反）**：A/C。概率 M（时钟树新实现 vs 厂商手工调优），后果 M，诊断 H（示波器直接进 1P/1M/1N 量波形），恢复 H。预案：播 1kHz -3dBFS 数字正弦，示波器按端口表逐口量；无声先查 4F GPIO Bank，再查时钟块 divide/2。
+- **F2 USB 不枚举（rev-A 同形态复发）**：A/B。概率 L（核心 9 口全对齐厂商表），后果 H，诊断 M（无瞬态即端口级；有瞬态即描述符层），恢复 H。预案：30 分钟内无瞬态 → 直接回炉改 XN 复核，不硬调试；有瞬态 → usbview 抓描述符。
+- **F3 XTAG 焊接损伤（pin 1/2/127/128 飞线）**：A。概率 M（0.4mm QFP 手焊/外包），后果 H，诊断 M（焊后蜂鸣档全部复查+上电量 pin123 高电平），恢复 M（焊盘拔起则需外部帮忙）。预案：上电前 TRST_N=pin123 必须量到高；飞线全部带应力缓解。
+- **F4 XTAG 不识别/座距不符**：A。概率 M（淘宝兼容品 + 1.27mm），后果 L，诊断 H，恢复 H。预案：到货量针距备转接板；不识别走 7 天无理由；替代链 CH341A+SOIC8 夹已备。
+- **F5 OTP 安全位意外**：A。概率 L，后果 H，诊断 H（xflash --list-devices 即知），恢复 L→改走 CH341A 直接写 flash 路线。
+- **F6 xflash 写入中物理断电**：B。概率 L（XTAG 刷写不依赖主机 USB），后果 H，诊断 H，恢复 H（XTAG 仍连即可重写；真绝物理组合损伤=需返修）。预案：固化分两步——先擦+写工厂镜像副本，后写升级区；不连续通电操作。
+- **F7 描述符/驱动层异常（音频一切正常但 PC 侧行为怪）**：B/C。概率 M（identity 为我们新写），后果 L，诊断 H（usbview/USBlyzer），恢复 H。预案：描述符用 Wireshark USB 抓包对照厂商栈；ID 维持 DFU_PID 0xD8E2 家族。
+- **F8 EP0 vendor 注入点选错破坏标准请求**：D。概率 M，后果 H，诊断 M，恢复 H。预案：vendor case 放 0x4022e 分支链尾（标准/类请求之后），任何异常先回退注入点再查逻辑；RAM 试运行验证 EP0 全标准请求 pass 后才动 vendor。
+- **F9 DSP 挂点写超时→underrun 杂音**：D。概率 M，后果 M，诊断 M，恢复 H。预案：先零延迟 word 运算（音量/反转/pan），后 PEQ；每帧预算 ≤ 若干百 tick，超时即降级。
+- **F10 DFU RAM 魔数再次卡 DFU guard**：B/C。概率 L（rev-A 教训已知），后果 L，诊断 H，恢复 H。预案：每次实验后断电清 RAM；刷写窗口被拒不硬试。
+- **F11 主机驱动覆盖问题（新 VID 无现成驱动）**：C。概率 M，后果 L，诊断 H，恢复 H。预案：优先复用厂商 ID 族或双 idConfig；控制面板装 Thesycon 通用版前先备份系统还原点。
+- **F12 DAC 无 I2C 配置静默（bring-up 已知边界，非故障）**：A/C。概率 M，后果 M，诊断 M（ES9038 上电默认自由运行，无声时需区分 DAC 默认态 vs 时钟错），恢复 H。预案：bring-up 出声后第一件事就是辨 4C/4F 归属，若为 DAC I2C 则 rev-B″ 加回（4A 与 flash 不冲突，厂商正是这么用的——4C/4F 的独立意义待上声后确认）。
+- **F13 原厂 dump 意外损坏/丢失**：全阶段。概率 L，后果 H，诊断 H，恢复 M。预案：dump 三副本（本机 dump/、GitHub 私仓、服务器）已存在；每次刷写前校验 SHA256。
+- **总原则**：每一步实验前问一句“这步失败最坏是什么”——凡最坏为砖的，必须有 XTAG 在场+原厂 dump 在手才执行；凡最坏为现象的，直接做。
+
+### 对账②：0x406c8/0x40aa4 补反编译——BCLK/MCLK_IN 钉死 + 厂商音频组全定案（2027-01-02 续）
+工具：Ghidra headless 第三~五批（`.temp\run_decomp_c/d/e/f.ps1` → decomp_app1_c/d/e/f.txt；DumpListing 重导 `listing_app_now.txt` 6799 条 + `region_40600.txt`）。xcc trampoline 层层转发：0x406c8→0x4a468→**0x42254**；最后与 lib_xua-develop/src/core/ports/audioports.{c,xc} 逐指令同型匹配定名。
+1. **定名（同型铁证）**：
+   - **0x406c8 = ConfigAudioPortsWrapper**（8 参：p_dac[], numPortsDac, p_lrclk, p_bclk, p_mclk_in, clk, divide, curSamFreq——与 0x41186 调用点 8 参全等）
+   - **0x42254 = ConfigAudioPorts**：setc(clk,7)=stop_clock；**0x461b4 = configure_clock_src_divide(clk, p_mclk_in, divide/2)**（setclk+setd；`(param_5>>1)&0xff` 与源码 `divide/2` 全等）；0x46194 = configure_port_clock_output(p_bclk, clk)（0x500f）；0x46170 = configure_out_port_no_ready（0x5007/0x4764c=初值 setd/setclk/0x3007）；末 setc(clk,0xf)=start_clock。DSD 分支 p_lrclk=null（param_3=0）与源码注释 "DSD mode p_lrclk is null" 一致
+   - 0x40aa4 = 采样率变更钩子（dp+0x3a50 缓存比对）；**0x40100 = 对 PORT_4F 的 peek/或|与非/out 单控制位操作**（锁 dp+0x390c）→ 4F = 4-bit DAC 硬件控制 GPIO Bank（mask 1/2/4/8 四脚）
+2. **★ 厂商音频组最终钉死（本次修正对账①中"三元组角色"的未定部分）**：
+   - **p_mclk_in = PORT 1M**（时钟块之源："xcore 为 master 时必有 mclk 脚"）
+   - **p_bclk = PORT 1P**（I2S 位时钟 = DSD_CLK，硬件 clock-output 引脚）
+   - **p_lrclk = PORT 1N**（I2S 帧时钟；DSD 时 1N 改任 DSD_DAC1 数据线——口复用，audioports.c "DSD ports could be reused for I2S ports"）
+   - **数据 = PORT 1O**（I2S_DAC0 = DSD_DAC0，单 32bit 口双声道）
+   - p_mclk_count = 16B 维持；4E/4C（4-bit）角色仍未明；8C/4J/1Q 等池内命中属它处
+3. **★★ rev-B 音频组整组错位（比对账①的 FLAG 错位更严重，全部换名即修复）**：
+   | 角色 | 厂商（板上实接） | rev-B 现版 |
+   |---|---|---|
+   | MCLK_IN | **1M** | 1F（=板上 USB FLAG1 线！）❌ |
+   | BCLK/DSD_CLK | **1P** | 1E（=板上 USB FLAG0 线！）❌ |
+   | LRCLK | **1N** | 1P ❌ |
+   | 数据 D0 | **1O** | 1N ❌ |
+   | DSD_DAC0/DAC1 | **1O / 1N** | 1N / 1O（对调）❌ |
+   | FLAG0/1/2 | 1E/1F/1G | 1G/1L/1M ❌ |
+   | MCLK_COUNT | 16B | 1D ❌ |
+   | USB 9 口+flash 1B/1C/4E | — | ✅ 一致 |
+   即：rev-B 若刷入，音频时钟块将从 USB FLAG1 线取源、XUD FLAG2 将被 DAC 的 MCLK 方波喂入——两子系统互染。
+4. **rev-B′ XN 终版**（一次到位）：PORT_MCLK_IN=1M；PORT_I2S_BCLK=1P；PORT_I2S_LRCLK=1N；PORT_I2S_DAC0=1O；PORT_DSD_DAC0=1O；PORT_DSD_DAC1=1N；PORT_DSD_CLK=1P；PORT_USB_FLAG0/1/2=1E/1F/1G；PORT_MCLK_COUNT=16B；1L/1D 释放；USB 7 口+8A/8B、flash 1B/1C/4E、PLL_REF=1A、tile1 空置维持；CODEC_MASTER=0（xcore master，厂商同路径）。现有 `udp3ii_revb_dfu.bin` 维持"不建议直刷"结论。
+
+### 对账①：厂商 tile0 XUD/音频端口安放提取——rev-B 差异定案（2027-01-02 · 用户送修等待期，纯离线）
+方法：`.temp/audit_vendor_ports.py` + `audit_slots.py`。证据源三线交叉：①crt0 端口初始化表 cp[0x108]@0x4aae8（24 槽@0x4cbb0–0x4cc04）②dp 池全量端口常量扫描 ③Ghidra 反编译（0x40dae 主循环、0x41186 调度外壳）。DPB=0x4aba0；端口字格式 (宽<<16)|(序<<8)，序按 1A..1P。
+1. **厂商 tile0(app1) 24-init 表解出（17 端口+2 对时钟资源）**，按表序即 lib_xua/lib_xud 的声明序：
+   - **USB/XUD 组（12 口，在 tile0，铁证）**：FLAG0=**1E**、FLAG1=**1F**、FLAG2=**1G**、TX_READYIN=1H、RX_READY=1I、CLK=1J、TX_READYOUT=1K、TXD=8A、RXD=8B —— 与 lib_xud-develop api/xud.h 默认值**完全一致**（xud.h 88-102 行：FLAG0=1E/FLAG1=1F/FLAG2=1G）
+   - **音频组**：数据=**1N+1O**（0x40dae 主循环 setpt(ts+100) 双口时序；0x41186 把 (1O,1N,1P) 传 0x406c8 配置；DSD 分支 (1O,–,1P)）；LRCLK/DSD_CLK=**1P**；**1M**（CRT 槽 17，主循环未引用——BCLK 或 MCLK_IN 候选，需反编译 0x406c8/0x40aa4 钉死）；**16B**（槽 18，= 216-MC 模板同款 MCLK_COUNT 口位，厂商把它放 tile0）
+   - 其他：4F（槽 0）、4E（槽 2，与 rev-B XN 的 flash SIO 暗合）、4C（槽 21）；1B/1C（flash 位敲簇自配，不入 CRT 表）；4 个 0x?06 项 = 时钟块资源非端口
+2. **★ 笔记旧错修正**：阶段 II/III 所记"dp+0x808=1E=BCLK"有误——dp+0x808=0x4b3a8=**1O**（dp+0x204c=0x4cbec=1N、dp+0x2050/0x788=1P）。**厂商固件中 1E/1F 是 USB FLAG0/1，不是音频口**；厂商音频根本没有专用 BCLK 输出口（软节拍双口时序），1E=BCLK 一说作废。
+3. **rev-B 对账结论（差异四处，两处实质）**：
+   - ✅ 一致：USB 核心 7 口（1H/1I/1J/1K）+ 8A/8B + USB 全部在 tile0 + flash 1B/1C/4E + tile1 空置
+   - ❌ **差异 A（实质）**：FLAG0/1/2——厂商 **1E/1F/1G**，rev-B 现为 **1G/1L/1M**。rev-B 又把 1E/1F 当音频口（I2S_BCLK=1E、MCLK_IN=1F）——厂商板上这两个引脚属 USB 侧；且 rev-B 的 FLAG1=1L 厂商从未用（无走线证据）、FLAG2=1M 占用了厂商音频族成员
+   - ❌ **差异 B（实质）**：MCLK_COUNT——厂商 **16B**（16bit 口，CRT 真初始化），rev-B 现为 **1D**（1bit 口，厂商固件从未初始化、走线不明）→ rev-B 的 USB 异步反馈计数测不到真实 MCLK
+   - ⚠️ 次要：厂商 4C/4F/16B 外 rev-B 未复刻（4C/4F 角色不明，暂标记待查）
+4. **rev-B′ 端口方案（待构建，先不动手）**：完整复刻厂商族——FLAG0=1E/FLAG1=1F/FLAG2=1G；音频=1N/1O+1P（BCLK 与 MCLK_IN 在 1M/厂商软节拍模式中确定，补反编译 0x406c8+0x40aa4 后定）；MCLK_COUNT=**16B**（放弃 1D）；1L 释放。XudInput/输出其余不变。当前 `udp3ii_revb_dfu.bin` 判定：**USB 枚举大概率可成（核心 7 口+8A/8B 全对），但 FLAG 空缺 + 1E 打 I2S 时钟在板级走线上属错位，音频不出声/反馈漂移风险高**——不建议直接刷，先出 rev-B′。
+
+### "从 Gustard 找线索"调研（2027-01-02）
+方向：同方案贴牌链（JC AUDIO←Gustard 同一 XMOS 平台）上有没有现成的官方恢复/刷写工具。结论：无软件可直接救当前静默机，但有重要旁证。
+1. **Gustard 官网驱动页**（gustard.com page_id=8956）：只有 USB 驱动安装包，XMOS 方案全系无一台提供"固件下载/刷写工具/恢复说明"（与 UDP-3ii 说明书一致——该方案系产品从不发布固件，刷写全部依赖 Thesycon DFU API 在线进行）。无 J.C AUDIO（UDP 系列）官固件可下载。
+2. **双驱动 DLL 验证**：GustardUsbAudioapi_x64.dll 与 JCAUDIOUsbAudioapi_x64.dll 均导出完整 DFU API 面（Upload/Download/RevertToFactoryImage/GetDfuStatus）——证实"恢复出厂"在两家都是驱动内置能力，不是独立工具；两者同样仅当设备固件 DFU server 存活时有效。当前静默机上均不可用（此前实测 0xee000052）。
+3. **CPL 面板扫描**（GustardUsbAudioCpl.exe）：无 DFU/恢复 UI 字符串；"Revert"命中只是 Win32 API 名（Wow64RevertWow64FsRedirection），无用户入口。
+4. **J.C 附件包全清单**（解压 D:\Downloads\Edge\J.C_unpack）：仅驱动 setup、foobar2000、SACD 插件源码、说明书 PDF——无任何固件 bin/刷写器。
+5. **关键旁证链**：Gustard 出厂厂区固件 = 本机芯片里的 Gustard 镜像（我们从未写过）；官网驱动 v6.16 与我们 C:\Program Files\Gustard 安装集一致。意味着：如果走"恢复通道"，机器将以 VID 20B1:3033 (Gustard) 姿态出现且现有驱动即刻可用——与我们笔记记录的"跨 VID 恢复"路径完全吻合，无需任何额外采购。
+最终结论不变：当前唯一可靠恢复=XTAG4 JTAG 整片写回原厂 dump；Gustard 链确认了"恢复后驱动即插即用"这一点（无需找 J.C 厂商要任何东西）。
+
+### 阶段 VIII：rev-C 四重验证 + 复现性终裁 + git 交接（2027-01-02 续）
+1. **产线重建与复现性**：watchdog.xc 恢复产线版（md5 ccf9199d…）后全量重建 rc=0（.xe 2535088B）；与 canonical（rsplit_revc）对比：config.xml / platform_def.xn / program_info.txt 全一致；`_2` ELF 差 894B（文件偏移 270207 起，符号表字符串区）+ 引导镜像 ELF 差 6B（疑似构建时间戳）——均为元数据差异。**终裁：rebuild split ELF 走同一移植流水线（port_revc2_rebuild.py）产出 `udp3ii_revc_dfu_rebuild.bin`，SHA256 与 canonical 完全一致**（9AAE8A1E…，0/119808 字节差，w2 同为 86ec4b09）→ 可加载内容逐位复现，构建可复现。重建 .xe md5 a1ba2f6d…（canonical .xe 已被仿真变体覆盖未存，以 split ELF / DFU bin 为 canonical 锚）。
+2. **xsim 行为验证**：
+   - 独立逻辑 A（wd2_no_host.xe，无主机，stub flash）：tick×3 → window elapsed → RESCUE → [stub] flash_init → erase 轮询完成 → **PLL 写入即刻节点复位**（日志 5 轮循环重演、"PLL reset written"打印从未出现 = 复位先于后继指令发生；xsim 将 sswitch reg6 写建模为节点复位——比打印更强的行为证据）
+   - 独立逻辑 B（wd2_host.xe，主机早置位）：task started → hostsim flag=1 → tick1 → disarmed → 程序自然结束 rc=0
+   - 全量 A2（a2_full.xe，0.15s 短窗口变体，实测 ~0.12Mcycles/s）：**完整跑到救援链入口**——task started → tick 1/2/3 → RESCUE path entered → 真实 flash_init 返回 rc!=0（xsim 无 flash 器件模型）→ 仿真终止于 ILLEGAL_RESOURCE 异常（flash 口无模型的设计内结局）；全量上下文证据边界 = RESCUE 打印，擦除+PLL 链由独立仿真 A + Ghidra 静态覆盖
+   - 陷阱修正：①xsim 打印实时流出（早前"timeout 丢打印"判断修正为"仿真速度不够"）；②xcc 单文件仿真必须 source SetEnv（XPATH 包解析），"FB236 封装"理论作废；③v2/v3 并发跑 xmake 撞写 .build（xs3_memcpy.S.pca.xml.decouple 损坏）→ 勿并行构建
+3. **Ghidra 静态验证（canonical ELF，sym_revc.py 定位）**：WatchdogTask@0x41478 / UserHostActive@0x40100 / __main__main_tile_0_task_WatchdogTask_0@0x41810（tile0 主 par 注入直接证据）/ g_wd_host_configured@0x4d27c（=dp+0x3614）；反编译与源码逐句对应：6×(cp+900=1e9 ticks) 定时 → dp+0x3614 非零即 return → flash_init → erase 轮询 → sswitch(6) 掩码 cp+0x44c=0x7FFFFFFF → 复位后死循环；launcher 0x41810 直接调 WatchdogTask。
+4. **Git 交接**：rev-C 全套构建/移植/仿真/审计脚本入仓（port_revc*.py 的服务器地址脱敏为 UDP3II_SERVER 环境变量）：firmware-rev-c/（源码+build+sim）、analysis/port-audit/、analysis/ghidra/sym_revc.py、notes/watchdog-sim-report.md、HANDOVER.md 交接手册、ARTIFACTS.md 哈希登记、scripts/flash_and_watch.ps1；笔记仓库版同步至阶段 VIII 并脱敏 IP。**服务器 IP 泄露事项随本轮交付一并上报用户**（旧 commit 的 notes 含明文 IP；选项：转私仓 / git filter-repo 重写历史 / 更换服务器 IP）。
+5. **服务器 /tmp 易失备份清单**（重启即失，重要锚点已固化到本地与仓库哈希登记）：/tmp/watchdog.xc.prod（产线源备份）、/tmp/wd_prod_rebuild.xe（重建 .xe）、/tmp/rsplit_revc/（canonical split）、/tmp/rsplit_revc2/（rebuild split）、/tmp/wdsim/（仿真台与日志）。
