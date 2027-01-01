@@ -1,0 +1,358 @@
+# -*- coding: utf-8 -*-
+"""
+UDP-3ii 固件刷写（DFU Download）—— 带自动恢复的安全刷写工具
+
+用法：
+  python dfu_flash.py <image.bin>                     # dry-run：只解析/自检镜像，完全不动设备
+  python dfu_flash.py <image.bin> --execute --yes     # 真正刷写（--yes 跳过交互确认）
+  python dfu_flash.py <image.bin> --execute --yes --verify-dump   # 刷完后再回读校验哈希
+  python dfu_flash.py --revert-factory --yes          # 恢复出厂镜像（擦除升级镜像，单独的兜底手段）
+
+安全设计：
+  * 不带 --execute 时只做本地解析，不加载 DLL、不碰设备
+  * --execute 前强制镜像自检：IMAGETAG_13 头 + size 字段 + 总长 119808
+  * 默认失败自动恢复：把原始 dump（2026-12-31 回读）重新刷回（--no-recover 关闭）
+  * 刷写流程完全镜像已验证的 Upload 流程（Thesycon 高层 API 托管整个 DFU 状态机）
+
+API 签名（Ghidra 反编译 JCAUDIOUsbAudioapi_x64.dll 确认，2026-12-31）：
+  TUSBAUDIO_LoadFirmwareImageFromBuffer(buf, size)
+  TUSBAUDIO_StartDfuDownload(deviceIndex, targetIndex, flags)   # 与 StartDfuUpload(0,0,0) 同构
+  TUSBAUDIO_StartDfuRevertToFactoryImage(deviceIndex, flags)
+  TUSBAUDIO_UnloadFirmwareImage()
+  TUSBAUDIO_GetDfuStatus(&state, &cur, &total, &comp) / EndDfuProc()
+"""
+import ctypes
+import hashlib
+import os
+import shutil
+import struct
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DUMP = os.path.join(HERE, "dump")
+ORIG_DUMP = os.path.join(DUMP, "udp3ii_fw_upload_20261231_212250.bin")
+BASELINE_DIR = os.path.join(HERE, "baseline")
+TCPAN = "C:\\Program Files\\{vendor}\\USB Audio Device Driver\\x64\\{fn}_x64.dll"
+VENDORS = {
+    "jc": ("JC AUDIO", "JCAUDIOUsbAudioapi"),     # VID 152A:88E2
+    "gust": ("Gustard", "GustardUsbAudioapi"),    # VID 20B1:3033（工厂镜像态）
+}
+
+
+def api_dll():
+    key = (os.environ.get("UDP3II_API") or "jc").lower()
+    vendor, fn = VENDORS["gust"] if key.startswith(("gust", "20b1")) else VENDORS["jc"]
+    return TCPAN.format(vendor=vendor, fn=fn)
+
+
+API_DLL = os.environ.get("UDP3II_API_DLL") or api_dll()
+
+TOTAL_LEN = 119808          # 字节，与机内升级镜像一致
+SIZE_FIELD = 119600         # 头部 size 字段（两处）
+BITREV = bytes(int(format(i, "08b")[::-1], 2) for i in range(256))
+STATES = ["Idle", "Initializing", "EnteringDfuMode", "InProgress", "EnteringAppMode", "Finished", "Failed"]
+
+
+# ---------- 镜像自检（纯本地） ----------
+
+def decode_check(img):
+    if len(img) != TOTAL_LEN:
+        raise ValueError("镜像长度 %d != %d（必须是 DFU upload 同格式的 xflash 原始镜像）" % (len(img), TOTAL_LEN))
+    dec = img.translate(BITREV)
+    w = struct.unpack_from("<21I", dec, 0)
+    if w[0] != 0x00FF51DE:
+        raise ValueError("镜像头 tag 0x%08x 不是 IMAGETAG_13（不是合法 xflash 镜像）" % w[0])
+    if w[4] != SIZE_FIELD or w[6] != SIZE_FIELD:
+        raise ValueError("镜像头 size 字段 0x%x/0x%x 异常（应为 %d）" % (w[4], w[6], SIZE_FIELD))
+    return dec
+
+
+def diff_report(dec, orig_dec):
+    n = sum(1 for a, b in zip(dec, orig_dec) if a != b)
+    prefix = 0
+    while prefix < len(dec) and dec[prefix] == orig_dec[prefix]:
+        prefix += 1
+    # 头部允许且仅允许 w2（dec 偏移 0x08..0x0c，镜像CRC）变更
+    ok_boot = (dec[:0x08] == orig_dec[:0x08]
+               and dec[0x0C:0x7AC] == orig_dec[0x0C:0x7AC])
+    ok_block2 = dec[0xA064:] == orig_dec[0xA064:]
+    return n, prefix, ok_boot, ok_block2
+
+
+def image_crc_ok(dec):
+    """XTC 镜像校验：w2 == E2镜像LFSR全像CRC（0x0C..0x1D334）"""
+    try:
+        import image_crc as IC
+    except ImportError:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("image_crc", os.path.join(HERE, "image_crc.py"))
+        IC = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(IC)
+    stored = struct.unpack_from("<I", dec, 0x08)[0]
+    calc = IC.image_crc(dec)
+    if stored != calc:
+        raise ValueError("镜像 CRC 错误：w2=%08x 应为 %08x（先运行 image_crc.py --fix）" % (stored, calc))
+    return calc
+
+
+# ---------- Thesycon API ----------
+
+def load_api():
+    d = os.path.dirname(API_DLL)
+    if hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(d)
+    api = ctypes.WinDLL(API_DLL)
+    u, vp, P = ctypes.c_uint, ctypes.c_void_p, ctypes.POINTER
+    for name in ("TUSBAUDIO_GetApiVersion", "TUSBAUDIO_EnumerateDevices", "TUSBAUDIO_GetDeviceCount",
+                 "TUSBAUDIO_StartDfuUpload", "TUSBAUDIO_StartDfuDownload", "TUSBAUDIO_EndDfuProc",
+                 "TUSBAUDIO_UnloadFirmwareImage"):
+        getattr(api, name).restype = u
+    api.TUSBAUDIO_OpenDeviceByIndex.restype = u
+    api.TUSBAUDIO_OpenDeviceByIndex.argtypes = [u, P(vp)]
+    api.TUSBAUDIO_CloseDevice.restype = u
+    api.TUSBAUDIO_CloseDevice.argtypes = [vp]
+    api.TUSBAUDIO_GetDfuStatus.restype = u
+    api.TUSBAUDIO_GetDfuStatus.argtypes = [P(u), P(u), P(u), P(u)]
+    api.TUSBAUDIO_LoadFirmwareImageFromBuffer.restype = u
+    api.TUSBAUDIO_LoadFirmwareImageFromBuffer.argtypes = [ctypes.c_char_p, u]
+    api.TUSBAUDIO_StartDfuRevertToFactoryImage.restype = u
+    api.TUSBAUDIO_StartDfuRevertToFactoryImage.argtypes = [u, u]
+    api.TUSBAUDIO_GetFirmwareImageSize.restype = u
+    api.TUSBAUDIO_GetFirmwareImageSize.argtypes = [P(u), u]
+    api.TUSBAUDIO_GetFirmwareImage.restype = u
+    api.TUSBAUDIO_GetFirmwareImage.argtypes = [P(ctypes.c_ubyte), u, P(u), u]
+    api.TUSBAUDIO_GetUsbConfigDescriptor.restype = u
+    api.TUSBAUDIO_GetUsbConfigDescriptor.argtypes = [vp, P(ctypes.c_ubyte), u, P(u)]
+    api.TUSBAUDIO_StatusCodeStringA.restype = ctypes.c_char_p
+    api.TUSBAUDIO_StatusCodeStringA.argtypes = [u]
+    return api
+
+
+def dfu_status(api):
+    ds, cb, tb, cs = ctypes.c_uint(0), ctypes.c_uint(0), ctypes.c_uint(0), ctypes.c_uint(0)
+    st = api.TUSBAUDIO_GetDfuStatus(ctypes.byref(ds), ctypes.byref(cb), ctypes.byref(tb), ctypes.byref(cs))
+    name = STATES[ds.value] if ds.value < len(STATES) else str(ds.value)
+    return st, ds.value, name, cb.value, tb.value, cs.value
+
+
+def sstr(api, st):
+    try:
+        return api.TUSBAUDIO_StatusCodeStringA(st).decode("ascii", "replace")
+    except Exception:
+        return ""
+
+
+def config_hash(api):
+    """打开设备读配置描述符哈希；返回 (status, sha256 or None)"""
+    h = ctypes.c_void_p()
+    st = api.TUSBAUDIO_OpenDeviceByIndex(0, ctypes.byref(h))
+    if st != 0 or not h.value:
+        return st, None
+    try:
+        buf = (ctypes.c_ubyte * 1024)()
+        nb = ctypes.c_uint(0)
+        st2 = api.TUSBAUDIO_GetUsbConfigDescriptor(h, buf, 1024, ctypes.byref(nb))
+        if st2 == 0 and nb.value:
+            return 0, hashlib.sha256(bytes(buf[:nb.value])).hexdigest()
+        return st2, None
+    finally:
+        api.TUSBAUDIO_CloseDevice(h)
+
+
+def run_dfu(api, start_fn, *args):
+    """执行一次 DFU 过程（Start* → 轮询 → EndDfuProc）；返回 (ok, comp)"""
+    st = start_fn(*args)
+    print("  Start -> 0x%08x %s" % (st, sstr(api, st)))
+    if st != 0:
+        return False, st
+    deadline = time.time() + 300
+    last, name, comp = None, None, 0
+    while time.time() < deadline:
+        st, s, name, cur, tot, comp = dfu_status(api)
+        line = "  state=%s cur=%d/%d comp=%08x" % (name, cur, tot, comp)
+        if line != last:
+            print(line, flush=True)
+            last = line
+        if name in ("Finished", "Failed"):
+            break
+        time.sleep(0.2)
+    print("  EndDfuProc -> 0x%08x" % api.TUSBAUDIO_EndDfuProc())
+    return name == "Finished" and comp == 0, comp
+
+
+def do_download(api, img):
+    st = api.TUSBAUDIO_LoadFirmwareImageFromBuffer(img, len(img))
+    print("  LoadFirmwareImageFromBuffer(%d B) -> 0x%08x %s" % (len(img), st, sstr(api, st)))
+    if st != 0:
+        return False
+    ok, comp = run_dfu(api, api.TUSBAUDIO_StartDfuDownload, 0, 0, 0)
+    api.TUSBAUDIO_UnloadFirmwareImage()
+    return ok
+
+
+def do_upload(api):
+    """回读机内升级镜像；返回 bytes 或 None
+    注意：GetFirmwareImageSize/GetFirmwareImage 必须在 EndDfuProc 之前调用
+    （状态 Finished 后、EndDfuProc 前，图像仍驻留在 API 中）"""
+    st = api.TUSBAUDIO_StartDfuUpload(0, 0, 0)
+    if st != 0:
+        return None
+    deadline = time.time() + 300
+    last, name, comp = None, None, 0
+    data = None
+    while time.time() < deadline:
+        st, s, name, cur, tot, comp = dfu_status(api)
+        line = "  state=%s cur=%d/%d comp=%08x" % (name, cur, tot, comp)
+        if line != last:
+            print(line, flush=True)
+            last = line
+        if name in ("Finished", "Failed"):
+            break
+        time.sleep(0.2)
+    if name == "Finished" and comp == 0:
+        size = None
+        for flag in (0, 1, 2):
+            n = ctypes.c_uint(0)
+            st = api.TUSBAUDIO_GetFirmwareImageSize(ctypes.byref(n), flag)
+            if st == 0 and n.value > 0:
+                size = n.value
+                break
+        if size:
+            buf = (ctypes.c_ubyte * size)()
+            got = ctypes.c_uint(0)
+            st = api.TUSBAUDIO_GetFirmwareImage(buf, size, ctypes.byref(got), 0)
+            if st == 0 and got.value:
+                data = bytes(buf[:got.value])
+    print("  EndDfuProc -> 0x%08x" % api.TUSBAUDIO_EndDfuProc())
+    return data
+
+
+def wait_device(api, timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        api.TUSBAUDIO_EnumerateDevices()
+        if api.TUSBAUDIO_GetDeviceCount() > 0:
+            st, h = config_hash(api)
+            if st == 0 and h:
+                return h
+        time.sleep(1.0)
+    return None
+
+
+# ---------- 主流程 ----------
+
+def main():
+    args = sys.argv[1:]
+    execute = "--execute" in args
+    yes = "--yes" in args
+    verify_dump = "--verify-dump" in args
+    no_recover = "--no-recover" in args
+    revert = "--revert-factory" in args
+    paths = [a for a in args if not a.startswith("--")]
+
+    if revert:
+        if not (execute and yes):
+            print("恢复出厂会擦除升级镜像（设备回工厂固件）。需要 --execute --yes。")
+            return 2
+        api = load_api()
+        ok, _ = run_dfu(api, api.TUSBAUDIO_StartDfuRevertToFactoryImage, 0, 0)
+        print("revert factory:", "OK" if ok else "FAILED")
+        return 0 if ok else 1
+
+    if not paths:
+        print(__doc__)
+        return 2
+    img_path = paths[0]
+    img = open(img_path, "rb").read()
+    dec = decode_check(img)
+    orig = open(ORIG_DUMP, "rb").read()
+    orig_dec = decode_check(orig)
+    n, prefix, ok_boot, ok_block2 = diff_report(dec, orig_dec)
+    crcv = image_crc_ok(dec)
+
+    print("镜像自检通过：IMAGETAG_13 / size=%d / 总长 %d / CRC OK(w2=%08x)" % (SIZE_FIELD, len(img), crcv))
+    print("  sha256      : %s" % hashlib.sha256(img).hexdigest())
+    print("  与机内镜像差异: %d 字节（前 0x%x 字节完全相同）" % (n, prefix))
+    print("  头部(除w2)+引导代码(0x0-0x7ac) 与原镜像一致: %s" % ok_boot)
+    print("  block2(0xa064+) 与原镜像一致: %s" % ok_block2)
+    if not ok_boot:
+        print("!! 引导代码被改动，刷写风险显著升高，中止。")
+        return 2
+
+    if not execute:
+        print("\n[dry-run] 未加 --execute，不加载 DLL、不碰设备。计划：")
+        print("  1) LoadFirmwareImageFromBuffer(%d B)  2) StartDfuDownload(0,0,0)" % len(img))
+        print("  3) 轮询 GetDfuStatus 至 Finished  4) EndDfuProc  5) 验证设备回到 APP 模式")
+        return 0
+
+    if not yes:
+        ans = input("确认把该镜像刷入 UDP-3ii（风险与恢复方案已评估）？输入 YES 继续：").strip()
+        if ans != "YES":
+            print("已取消，未做任何事。")
+            return 2
+
+    # 备份基线
+    try:
+        if os.path.isdir(BASELINE_DIR):
+            for fn in ("baseline.json", "udp3ii_config.bin"):
+                src = os.path.join(BASELINE_DIR, fn)
+                if os.path.exists(src):
+                    shutil.copy2(src, os.path.join(BASELINE_DIR, "pre_flash_" + fn))
+    except Exception as e:
+        print("基线备份失败（不影响刷写）:", e)
+
+    api = load_api()
+    print("API version:", hex(api.TUSBAUDIO_GetApiVersion()))
+    api.TUSBAUDIO_EnumerateDevices()
+    print("设备数:", api.TUSBAUDIO_GetDeviceCount())
+    if api.TUSBAUDIO_GetDeviceCount() == 0:
+        print("设备不在线，中止。")
+        return 1
+    st, pre_hash = config_hash(api)
+    print("刷写前配置描述符 sha256:", pre_hash, "(status 0x%08x)" % st)
+
+    ok = do_download(api, img)
+    print("下载结果:", "OK" if ok else "FAILED")
+
+    if not ok and not no_recover:
+        print("\n!! 刷写失败，自动恢复：刷回原始 dump ...")
+        for attempt in range(1, 3):
+            time.sleep(3)
+            api.TUSBAUDIO_EnumerateDevices()
+            ok2 = do_download(api, orig)
+            print("恢复尝试 %d: %s" % (attempt, "OK" if ok2 else "FAILED"))
+            if ok2:
+                ok = True
+                img = orig
+                break
+
+    post_hash = wait_device(api, 45)
+    print("刷写后配置描述符 sha256:", post_hash)
+    if post_hash is None:
+        print("!! 设备未在 45 秒内回到 APP 模式。手动处置：断电 5 秒重插后再试；")
+        print("   仍无设备时可运行 python dfu_flash.py --revert-factory --execute --yes")
+        return 1
+    if pre_hash and post_hash != pre_hash:
+        print("注意：配置描述符哈希变化（预期外，但设备已回 APP）。")
+
+    if ok and verify_dump:
+        print("\n回读校验（DFU upload，只读）...")
+        time.sleep(2)
+        rd = do_upload(api)
+        if rd is None:
+            print("回读失败（不影响已刷入结果）。")
+        else:
+            same = hashlib.sha256(rd).hexdigest() == hashlib.sha256(img).hexdigest()
+            print("回读 sha256 与目标镜像一致: %s" % same)
+            if not same:
+                print("!! 回读不一致：", hashlib.sha256(rd).hexdigest())
+                return 1
+
+    print("\n完成。" if ok else "\n失败。")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.exit(main())

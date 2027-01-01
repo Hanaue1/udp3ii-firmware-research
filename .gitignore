@@ -1,0 +1,13 @@
+# 原厂二进制与衍生品不分发（声明见 README）
+*.bin
+*.xe
+*.dump
+# Ghidra 工程与清单（体积大且含厂商固件内容）
+*.gzf
+*.rep
+ghidra_*/
+# 本地杂物
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
