@@ -384,3 +384,22 @@
 5. **自检**：`dfu_flash.py` dry-run 全过（IMAGETAG_13/size=119600/w2 CRC OK/头+引导代码 0x0-0x7ac 与原厂逐字节一致）。与原厂镜像差异 114527B（两条流区全换）。
 6. 工具链沉淀：`.temp\port5~8.py`（移植流水线）；块2压缩器即 port7。下轮可整成 repo scripts。
 7. **待用户确认后**：`python dfu_flash.py <img> --execute --yes --verify-dump` 首刷 → USB 枚举/出声诊断；恢复通道（revert-factory + Gustard 20B1:3033 驱动）全程有效。
+
+### 阶段 VI 之三：rev-A 首刷战报与根因定案——tile1 无引脚（2027-01-01 下午）
+1. **rev-A 首刷成功**：119808B 完成，设备上线（152A:88E2 = 我们设定的身份），但仅暴露 DFU 运行态接口（27B 配置）：**遗留 DFU RAM 魔数 0x11042011 @0x7FFCC**（lib_dfu `dfu_check_init_state`→`GetDFUFlag`）使固件每次开机进 DFU guard。软复位/pnputil 均拒绝，交换版二次刷写被当前固件拒（0xef000011 TSTATUS_INVALID_CONFIGURATION）。
+2. **断电重启后总线完全静默**（60s×15 次扫描无瞬态、无未知设备、连 bootloop 闪现都没有）。
+3. **根因定案（引脚级证据链）**：XS2-UnA-512-TQ128.pkg 引脚表显示 **tile1（X1 组）物理上没有 1E/1F/1G/1H/1I/1J/1K 引脚**——而 rev-A 的 XN 把 XUD USB 组（恰为七个口：FLAG0/1/2=1E/1F/1G + TX_READYIN=1H + RX_READY=1I + CLK=1J + TX_READYOUT=1K）布在 tile1。XUD 在物理不存在的端口上死等事件 → D+ 上拉都不拉 → 总线彻底静默。xmap 曾警告 XS1_PORT_1I 无引脚即此因。**根因是我 rev-A 照抄 216-MC 双 tile 布局；厂商固件拓扑实为 XUD+AudioHub 全在 tile0（阶段 III 的 app1 证据）**。
+4. **rev-B 引脚级方案**（已完成排布并发起构建）：
+   - USB 全组进 tile0：1H/1I/1J/1K + 8A/8B + FLAG0/1/2=1G/1L/1M（tile0 十六 1bit 全有引脚）
+   - flash SIO 4B→4E（4B 与 8A 引脚重叠 X0D04-07；4E=X0D26-33 独立）——恰为厂商 24-init 暗示的备选
+   - 4A I2C 删除（与 8A 重叠；bring-up DAC 自振）
+   - 音频组不变（1E BCLK/1F MCLK_IN/1N 数据/1O DSD1/1P LRCLK/1A PLL_REF）
+   - tile1 清空；`xua_conf.h` 直改 XUA_XUD_TILE_NUM (1)→(0)（裸 #define 会覆盖命令行 -D，只改源码有效）
+5. **风险现实**：当前设备完全静默 = 无任何写入通道（DFU 亦需固件应答）。恢复路径：物理重插 USB 观察；若仍静默 → XTAG2 JTAG 重刷（**工厂区 Gustard 从未动过，永远可完整救回**）。
+6. 备用镜像（已生成待命）：`udp3ii_reva_swapped.bin`（容器块映射对照实验镜像，w2=9dcf0396）。教训：刷写窗口若被 DFU guard 拒绝，勿再硬试——先断电清 RAM 标志。
+
+### 阶段 VI 之四：rev-B 就绪与通路盘点（2027-01-01 傍晚）
+1. **rev-B 全绿并完成移植**：`udp3ii_revb_dfu.bin`（119808B，w2=fcff8a39，sha256 883e28d6…）。拓扑完全复刻厂商：tile0=45420B（XUD+AudioHub+EP0+全功能，b1 压缩 31438/38884），tile1=2474B（空壳），MCLK_COUNT=1D。物理重插/换口均无枚举；机身面板可控（rev-A 固件在跑）→ USB 组悬空判定不变。
+2. **通路盘点结果：本机无任何 JTAG 资源**（无 XTAG/J-Link/FTDI 在册或断连历史；未装过 xtimecomposer）。软件侧已尽：设备写入只剩 JTAG 一条路。
+3. **xtag 刷写流程已备好**（XTAG 到货即用）：服务器 XTC 有 xflash/xrun；流程=xtalk JTAG 探测芯片→`xflash --write-all revb_dfu.bin 映射回升级区`（或 xrun RAM 验证后 xflash 固化）→断电重启。工厂区 Gustard 完整，任何失败都可 xflash --write-all 原厂 dump 全盘救回。
+4. 决策挂起：等 XTAG2 到货（用户暂未拍板购买）。
