@@ -539,3 +539,10 @@
 3. **app2 端口初始化块解码**（0x414ac–0x41600，dp[0x374..] 表）：资源号 `0x10f00`=1P、`0x10d00`=1N（1bit 口 = 0x10000+0x100×序号）、`0x400`=4A、`0x401`=4B、`0x404`=4E、`0x106`=clock → tile1 初始化 **1P/1N（SPDIF RX 输入）+ 4A/4B/4E（4-bit 口）**。0x40126 反编译确认 = SPDIF RX 线程（setclk(0x106,1N) → 0x44f8c(1P) → setc 0x803f/0xf → 循环 0x41208），**只消费 1P/1N/clock**。4A/4B/4E 的句柄（dp[0x377/378/379]）只有 init/disable 小函数引用（setc 8 + setclk 6，与 1P/1N 同形态），全清单找不到消费端 → 用途未定（面板/显示/或 I2C，待更深追踪）。
 4. 「CODECINIT 寄存器表」在 阶段报告.md / 本笔记中查无出处 → 阶段 II 的标签疑为猜测；全镜像 pair-table 扫描未在 app2 数据区检出成对的 ES9038 寄存器表。**F12 仍未解，但范围收窄**：候选 ①tile1 4A/4B/4E ②tile0 4F GPIO Bank（0x40100 控制位）③DAC 上电默认自由运行（无 I2C 初始化）。
 5. 下一步（下轮）：在 app2 找 dp[0x374..378] 端口句柄的**消费函数**（读端口→toggle 的 I2C 位敲 vs 面板扫描）→ 定 4A/4B/4E 用途；若为 I2C → 挖寄存器写序列 → 决定 rev-D 是否复刻。
+
+### 阶段 XI 续：4F 控制位语义钉死 = 采样率家族选择 + DSD 模式（2027-01-02 续6）
+1. 4A/4B/4E 的 init/disable 小函数（0x41544 等）**没有任何调用方**（无 xref、无 32 位指针）→ 死代码/多产品遗留；tile1 I2C 假设进一步弱化（app2 活着的只有 SPDIF RX：1P/1N/clock 0x106）。对照官方 xk-audio-216-mc XN：tile1 = SPDIF_IN(1P/1O)+MIDI(1M/1N)，vendor 节选成 1P/1N。
+2. **0x40100 = PORT_4F 位操作**（peek→改位→out，锁 dp+0x390c 互斥；端口句柄 dp[0x2010]）。调用点全在 **0x40aa4**（每轮采样率/模式变化钩子，AudioHub 外壳 0x41186 调 `fn_0x40aa4(uVar11, uVar2, param_3, iVar3=dsdMode)`；uVar2 = 定点频率常量 44.1k→0x02b11000=44100<<10 / 48k→0x02ee0000=48000<<10，按「谁被当前采样率整除」选族；uVar12=当前采样率）。
+3. **4F 位语义（vendor 实际行为）**：bit0(mask1)=44.1 族置 1 否则 0；bit1(mask2)=48 族置 1 否则 0；bit3(mask8)=dsdMode∈{1:DoP,2:DSD native} 置 1 / PCM 清 0；bit2(mask4) 未见。→ 强烈指向**采样率家族选择（时钟 mux/晶振切换）+ DAC DSD 模式**控制线。
+4. **★ 对 rev-C 的新发现缺口（F1 子项）**：rev-C 的 XN **没有声明 PORT_4F**，lib_xua 默认 AudioHwConfig() 是空 weak 实现 → 我们**不驱动家族选择位**。若 4F 真是 22.5792/24.576 双晶振 mux 选择 → rev-C 只可能一个族锁定正确（另一族变调/失锁）。rev-C′ 之前没暴露的新风险。
+5. 修复路径已找到：lib_xua `AudioHwConfig(samFreq, mClk, dsdMode, …)`（`src/core/user/audiohw/audiohw.c` weak，xua_audiohub.xc:929 调用）= vendor 0x40aa4 的精确对应物 → 覆写它按上面语义驱动 PORT_4F（XN 声明 4F）→ 与厂商逐位一致。待决策：rev-C″（现在做）还是 bring-up 实测确认（示波器量 1M/晶振/4F 脚）再做。
