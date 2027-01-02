@@ -83,7 +83,7 @@
 | **LRCLK（I2S 帧时钟）** | **1N** | ConfigAudioPorts 第 3 参（可空，DSD 时 null）；DSD 时 1N 复用为 DSD_DAC1 |
 | **I2S/DSD 数据 D0** | **1O** | p_dac 数组（0x4b3a8=1O / 0x4adc0=1O） |
 | MCLK_COUNT（反馈计数） | 16B | CRT 表槽 18（16bit 口），与 216-MC 模板同款 |
-| 4-bit 控制 GPIO Bank（DAC 硬件控制线） | 4F | 0x40100 = peek/位运算/out 单控制位操作 |
+| 4-bit 控制 GPIO Bank（板级控制线：阶段 XV 据 ES9038 datasheet 证无硬件模式引脚 → 非 DAC 配置线；指时钟族选择 + DSD 指示） | 4F | 0x40100 = peek/位运算/out 单控制位操作 |
 | 4E / 4C | 角色未明（4E 在 CRT 表内） | 待实机 |
 | Flash（app 层 libquadflash） | 1B(CS) / 1C(SCLK) / 4E(SIO) | rev-C XN（4E 为厂商 24-init 暗示的备选） |
 | PLL_REF | 1A | 模板沿用 |
@@ -289,6 +289,7 @@ P4 里程碑 M-UI（电脑控台机）与功能移植全景（参考 JC 产品�
 8. **P4 前置（EP0 vendor 注入图谱，notes 阶段 XIII）**：lib_xua 自带 `VendorRequests()` weak 钩子（xua_endpoint0.c:916，默认 STALL）+ `VENDOR_REQUESTS_PARAMS` + 官方样例 `tests/.../test_dfu/src/vendorrequests.c`——P4 只需覆写该钩子，无需改厂商 blob；rev-C″ 未覆写（行为=默认 STALL）。
 9. **调试腿（rev-C‴，2027-01-02）**：① UART TX 115200 8N1 @ PORT_UART_TX (XS1_PORT_1D, pin X0D11, 无别名, vendor 未用)，`dbg.xc` DebugLoggerTask 每 200ms 轮询、状态变化打一行 `SR= D= HW= F= H= W=`；② USB vendor request **0xE0**（bmRequestType 0xC0 D2H vendor device）返回 32B 状态块（magic 'RC3D'、samfreq、dsdmode、hwcount、reg4f、hostconfigured、wdticks），其余仍 STALL；dbg.c 覆写 VendorRequests；③ watchdog 每 tick 写 g_dbg_wdticks；④ 主机工具 `scripts/dbg_status.py`。
 10. **功能移植路线图（2027-01-02 新增，参考 JC 产品线）**：详见 `notes/feature-porting-roadmap.md`。要点：同轴/光纤输入集成（vendor tile1 本就是 SPDIF RX，lib_xua 原生支持——高可行/大工程，rev-E）；DAC 滤波器命令化（4F bit2 疑似滤波档，待实机定论，rev-D）；PEQ/三档音色（tile1 资源余量大、tile0 流区 ~7KB 约束段数，rev-E）；768k/DSD512（rev-D 实验项，XS2 USB 路径存疑）；一机四用（FU 软音量+输出策略）；**电脑控台机正式立项为 P4 里程碑 M-UI**（手机/电脑当遥控，替代本机无遥控痛点）；不移植：红外遥控（无 IR 硬件）、蓝牙（无模块证据）。实机验收日顺带 4 项前置实验（roadmap §五）。
+11. **阶段 XV 等待期离线研究（2027-01-02，`notes/offline-research-XV.md`）**：A ES9038Q2M/PRO datasheet 证无硬件模式引脚 → 4F 非 DAC 配置线（板级：时钟族 + DSD 指示），F2 滤波路径改道（面板 MCU I2C → 面板 RPC）；B DSP 桩构建实测 biquad 级联仅 +320B 原始 / +247B b1（余量→6826B）→ 代码空间不紧，瓶颈在 MIPS/RAM；C 0x4175e 通道协议 opcode 清单（0x00–0x22/0x30/0x40–42/0x51–52/0x70，req dp+0xed0/resp dp+0xecc，应答 byte3|=0x80）；D lib_xua SPDIF RX 开关现成但 PORT_SPDIF_IN 须在 XUD tile（=tile0；vendor 在 tile1）且需 CS2100 同步、上限 192k；E 0x41544 init 体仅 setc/setclk（4A/4B/4E 无 I2C 位敲→遗留端口）；F lib_xua 支持率上限 384k → 768k 非改宏可得；G 0xE1/0xE2 预览构建通过（.xe md5 ee2fcbfd…，tile0 +462B，/tmp/revd_preview_0xe1.xe），源码已还原、loadable 镜像逐字节同 canonical。
 
 ---
 

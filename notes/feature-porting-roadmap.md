@@ -23,11 +23,11 @@
 
 | # | 功能 | UDP-3ii 硬件基础 | 判定 | 归入 |
 |---|---|---|---|---|
-| F1 | 同轴/光纤输入集成 + 输入源软件切换 | ★vendor tile1（app2）本就是 SPDIF RX 线程（0x40126 初始化 tile1 1P/1N）+ RPC 卫星；★lib_xua 参考设计原生支持 SPDIF RX（标准配置开关） | **高可行，工程量最大**（音频路由重构：tile1 RX → tile0 DAC 流 + 输入选择状态机） | rev-E / P4 终点 |
-| F2 | DAC 滤波器切换命令化（含 UDP-3iii「音色 A 偏暖 / B 偏冷」） | ★4F = 4-bit DAC 硬件控制线（ES9038 硬件模式）；★bit0/1/3 已解码（44.1/48 族、DSD）；☆bit2（mask4）全库无消费者、语义未知——**疑似滤波档位**（4-bit bank 仅剩此位）；★UDP-3iii 冷暖切换即 AK4493 滤波档选择，ES9038 同有多档滤波——同一通道 | **高可行**：若 bit2=滤波档，命令族只需写 4F（冷暖两档即其子集）；bit2 语义待实机（示波器切滤波档观察 4F，或 vendor 状态回读） | rev-D（等 bit2 定论） |
-| F3 | PEQ 参量均衡（对齐 UDP-ZERO 32 段） | ★0x40dac 音频主循环挂点已定位；★tile1 空闲资源大（b2 流区 78328 仅用 1850，8 核大多空闲）；★tile0 流区余量紧（38884 用 31811，≈7KB 压缩余量） | **中可行**：算力账单核 500MHz 扛得住（64 biquad@192k ≈ 100MOPS 量级）；约束在 tile0 代码空间 → 先单段 bass shelf（=UDP-3iii「低频增强」OFF/ON，DSP 最小切入点），再 8 段级，32 段需跨 tile 方案 | rev-E / P4-DSP（风险册 F9 已有分步预案：先零延迟 word 运算后 PEQ） |
+| F1 | 同轴/光纤输入集成 + 输入源软件切换 | ★vendor tile1（app2）本就是 SPDIF RX 线程（0x40126 初始化 tile1 1P/1N）+ RPC 卫星；★lib_xua 有 XUA_SPDIF_RX_EN（当前 0，lib_spdif；PORT_SPDIF_IN 须在 XUD tile=0；需 CS2100 同步——lib_sw_pll 仅 xcore.ai；XMOS SPDIF RX 上限 192k）→ 与 vendor 的 tile1 拓扑不同 | **高可行，工程量最大**：tile1 自建 RX 线程（vendor 同款）+ channel 到 tile0，或改 main 绑定；音频路由 + 输入选择状态机 | rev-E / P4 终点 |
+| F2 | DAC 滤波器切换命令化（含 UDP-3iii「音色 A 偏暖 / B 偏冷」） | ★阶段 XV-A：ES9038Q2M/PRO datasheet 已证**无硬件模式引脚**，配置全走 I2C 寄存器（FIR 7 组预设亦寄存器选）→ **4F 不是 DAC 硬件模式线**（属板级：时钟族选择 + DSD 指示；bit2 未用）；★vendor 固件无 I2C 消费者（F12）→ 原厂旋钮切滤波的执行者应是**面板 MCU** | **中（路径改道）**：不能靠 4F；要么走面板 RPC 令 MCU 切（依赖 §C 深挖），要么自建 I2C 位敲（需先定位 DAC I2C 线） | rev-D 重排 → 依赖面板 RPC |
+| F3 | PEQ 参量均衡（对齐 UDP-ZERO 32 段） | ★0x40dac 音频主循环挂点已定位；★tile1 空闲资源大（b2 流区 78328 仅用 1850，8 核大多空闲）；★tile0 流区余量（38884 用 31811，≈7KB）；★阶段 XV-B 实测：biquad 级联桩仅 +320B 原始 / +247B b1（余量→6826B）→ 代码空间不紧 | **中可行**：代码便宜，约束在 MIPS/RAM（state/缓冲）→ 先单段 bass shelf（=UDP-3iii「低频增强」OFF/ON），再 8 段级，32 段需跨 tile 方案 | rev-E / P4-DSP（风险册 F9 已有分步预案：先零延迟 word 运算后 PEQ） |
 | F4 | 三档音色 preset | F3 的子集（预置 3 组滤波参数） | 随 F3 | rev-E |
-| F5 | PCM 768k / DSD512 | ★parity 已知差异（vendor MAX_FREQ ≈768k vs rev-C 192k）；★ES9038 支持；☆XS2（XU216）USB 音频路径高采样率能力存疑（768k 是 XU316 卖点）；☆时钟树双晶振（45.158/49.152）未实机验证 | **中可行/需实验**：先实机验证原厂真支持 768k（1M 处示波器 + 768k 文件播放），再决定 rev-D 是否对齐 | rev-D 实验项 |
+| F5 | PCM 768k / DSD512 | ★parity 已知差异（vendor MAX_FREQ ≈768k vs rev-C 192k）；★ES9038 支持 768k；★阶段 XV-F：lib_xua 文档支持率上限 384k（源码无 768k 引用）→ 768k 需源码级补丁；☆XS2 USB 路径能力存疑；☆双晶振未实机验证 | **中可行/需实验（优先级降）**：先实机验证原厂真跑 768k（1M 示波器 + 768k 文件播放） | rev-D 实验项 |
 | F6 | 一机四用（纯 DAC / 解码前级模式切换） | ★RCA/XLR 前级输出硬件在；★Feature Unit 软件音量路径存在（rev-C′ 为 parity 关闭，rev-D 可开）；★官网确认 3iii 三档输出模式（Pure DAC/DAC-Amp/两者）为继电器域 | **中高可行**（数字域 mute/音量策略）；输出路径模拟切换大概率走面板 MCU 继电器，固件只控数字域 | rev-D（FU 决策）/ rev-E |
 | F7 | 电脑控台机（PC/手机 UI，含「当遥控器」） | ★VendorRequests 覆写 + 0xE0 通道已实证；★面板 RPC 路线（tile1 RPC 卫星）；★F2/F6 命令族 | **架构已闭环**，对象层按 F2→F6→面板 RPC 顺序补齐 | **P4 里程碑 M-UI（正式立项）** |
 | F8 | 红外遥控 | ✗本机无 IR 接收头证据（硬件缺口） | **不移植**：用 F7（手机/电脑当遥控）替代——恰是本机「无遥控」痛点的解法 | — |
@@ -38,13 +38,13 @@
 ## 四、与现有规划的整合
 
 - **P4 顺序更新**：描述符身份（已完成）→ EP0 vendor（已完成 0xE0）→ **DAC 域命令族（F2 滤波 + F6 软音量）** → DSP（F3，0x40dac）→ 面板 RPC → **输入源切换（F1，终点）**；M-UI（F7 客户端）横跨全程、随每个命令族交付同步扩展。
-- **rev-D 增补**：F2（滤波命令，前置=4F bit2 定论）、F5（768k/DSD512 实验对齐）、F6 的 FU 开关决策；原有 DSD altset/32bit 不变。
+- **rev-D 增补**：F2（滤波命令，前置=面板 RPC 深挖或 DAC I2C 线定位）、F5（768k/DSD512 实验对齐）、F6 的 FU 开关决策；原有 DSD altset/32bit 不变。
 - **rev-E（新设）**：F3/F4（PEQ/音色 preset，先 8 段）、F1（SPDIF RX 集成）、F6 输出模式。
 - 每项动手前照旧问：最坏是不是砖？F1/F3 动音频路由时必须挂 canary 链 + 看门狗兜底。
 
 ## 五、前置实验清单（实机验收日顺带做）
 
-1. 切滤波档位时示波器/逻辑分析仪看 **4F 波形**（定 bit2 语义 → F2 放行）
+1. 切滤波档位时看 4F 是否变化（阶段 XV-A 已证 4F 非 DAC 配置线 → 预期无变化；若变了再查 bit2）；同时摸 **DAC I2C 线**（F2 路径）
 2. **1M（MCLK_IN）处量频率档**（定双晶振/分频链 → F5 放行）
 3. 播 768k 测试文件验证原厂行为（F5 第二证据）
 4. vendor 固件状态下切输入源，观察 tile1 RPC 流量（F1 的协议摸底入口）

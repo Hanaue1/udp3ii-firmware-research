@@ -21,7 +21,7 @@
 | tile0 可加载镜像 | 45604B → b1 压缩 31811 / 流区 38884 |
 | tile1 可加载镜像 | 2474B → b2 压缩 1850 / 流区 78328 |
 | 容器自检锚点 | `raw[0:4]==vendor[0:4]` 且 `raw[0x0C:0x7E2]==vendor[0x0C:0x7E2]` |
-| 产线 .xe（rev-C‴） | 2553612B，md5 `0fc3dc727ff90265a9b90505cc9491ea` |
+| 产线 .xe（rev-C‴） | 2553612B，md5 `0fc3dc727ff90265a9b90505cc9491ea`（构建实例 md5，跨次 clean rebuild 可变：2027-01-02 复验得 b4e2f571…，同 size、loadable 镜像逐字节同）→ 内容锚只认 DFU bin SHA256 |
 | 描述符对齐项（ELF 复读） | bcdUSB 0x0200 · bcdDevice 0x0212 · DFU 态 PID 0x88E2 · 无 Feature Unit · 无 BOS/MSOS · 字符串 JC AUDIO / "JC USB Audio 2.0" |
 | rev-C‴ 新增 | `dbg.c`（VendorRequests 覆写：USB 0xE0 → 32B 状态）+ `dbg.xc`（UART 115200 @1D 日志任务）+ watchdog tick 计数 + hwctrl 状态发布；符号 DebugLoggerTask/VendorRequests/g_dbg_samfreq 在 ELF 中 |
 | 源文件 md5 | xn `30386de3…` · hwctrl.xc `1a702bf0…` · watchdog.xc `60aebd2c…` · user_main.h `6c10b151…` · dbg.c `63c8f568…` · dbg.xc `e347844b…` · watchdog.c `b519ed57…` · xua_conf.h `e50baf60…` |
