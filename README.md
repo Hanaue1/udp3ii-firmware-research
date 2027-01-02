@@ -25,6 +25,8 @@
 | IX~XII | parity 审计（DFU 态 PID 高危→修复）→ rev-C′；4F 控制位语义钉死 → rev-C″；F12 定案（ES9038 自由运行=原设计） | ✅ |
 | XIII | EP0 vendor 注入图谱（lib_xua VendorRequests weak 钩子，P4 前置） | ✅ |
 | XIV | **rev-C‴（当前 canonical）**：调试腿（UART 115200@1D + vendor 0xE0 状态块）+ 全链路审核 11/11 零不一致 | ✅ 待实刷 |
+| XV | 等待期离线研究 7 项：datasheet 证 4F 非 DAC 配置线、DSP 桩构建实测（b1 +247B）、通道协议 opcode 清单、SPDIF RX / 768k 审计、0xE1 预览 | ✅ |
+| XVI | 等待期离线研究 6 项：tile0 侧 RPC 调用者定位、CRT 表无余槽、DSP 资源账、PEQ 定点原型（SNR 126.5/118.7 dB）、dbg_status 0xE1 写命令、工厂区对比（无 dump 关闭） | ✅ |
 | 📋 | 功能移植路线图（参考 JC 产品线；**电脑控台机 M-UI 里程碑立项**） | 规划中 |
 
 详细过程（全部七阶段、含坑清单）见 [`notes/`](notes/)。
@@ -67,10 +69,10 @@ HANDOVER.md            完整交接手册（新接手者必读）
 
 | 功能 | 判定 | 归入 |
 |---|---|---|
-| 同轴/光纤输入集成 + 输入源软件切换 | 高可行 · 工程量最大 | rev-E |
-| 滤波器命令化（含 3iii 冷暖音色 A/B） | 高可行 · 等 4F bit2 实机定论 | rev-D |
-| 低频增强 / PEQ（最小切入点 = 单段 bass shelf） | 中高可行 | rev-E |
-| PCM 768k / DSD512 | 需实机实验 | rev-D |
+| 同轴/光纤输入集成 + 输入源软件切换 | 高可行 · tile1 自建 SPDIF RX 线程（lib_xua 开关须在 tile0） | rev-E |
+| 滤波器命令化（含 3iii 冷暖音色 A/B） | 中 · 4F 非 DAC 配置线 → 走面板 RPC / I2C 路径 | rev-D |
+| 低频增强 / PEQ（最小切入点 = 单段 bass shelf） | 中高可行 · 代码 +247B 实测，瓶颈在 MIPS/RAM | rev-E |
+| PCM 768k / DSD512 | 需实机实验 · lib_xua 上限 384k | rev-D |
 | 一机四用（数字域输出模式） | 中高可行 | rev-D/E |
 | **电脑控台机 M-UI**（PC/手机当遥控，全系都没有的反超点） | **架构已实证**（0xE0） | P4 里程碑 |
 | 高低增益（模拟域）/ 红外遥控 / 蓝牙 | 不搬（硬件缺口，数字域替代可选） | — |
