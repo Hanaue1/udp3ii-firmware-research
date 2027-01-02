@@ -32,4 +32,15 @@ void AudioHwConfig(unsigned samFreq, unsigned mClk, unsigned dsdMode,
     ctrl_mask(1, fam44);
     ctrl_mask(2, !fam44);
     ctrl_mask(8, (dsdMode == 1) || (dsdMode == 2));
+    /* rev-C-ddd debug legs: publish state for USB 0xE0 + UART logger */
+    {
+        unsigned v, c;
+        v = peek(p_4f);
+        asm("stw %0, dp[g_dbg_4f]" :: "r"(v));
+        asm("stw %0, dp[g_dbg_samfreq]" :: "r"(samFreq));
+        asm("stw %0, dp[g_dbg_dsdmode]" :: "r"(dsdMode));
+        asm("ldw %0, dp[g_dbg_hwcount]" : "=r"(c));
+        c++;
+        asm("stw %0, dp[g_dbg_hwcount]" :: "r"(c));
+    }
 }

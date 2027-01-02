@@ -49,6 +49,7 @@ void WatchdogTask(void)
     {
         time += 1000000000;    /* 10s steps @ 100MHz */
         t when timerafter(time) :> void;
+        asm("stw %0, dp[g_dbg_wdticks]" :: "r"(i + 1));
         if(wd_read_flag())
             return;            /* host configured once — healthy, stay idle forever */
     }

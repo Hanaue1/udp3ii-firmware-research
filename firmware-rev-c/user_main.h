@@ -16,9 +16,10 @@ void UserHIDPoll();
 
 /* rev-C: boot watchdog task (60s no-USB-configured -> revert to factory) */
 #ifndef USER_MAIN_CORES
-#define USER_MAIN_CORES on tile[0] : { WatchdogTask(); }
+#define USER_MAIN_CORES on tile[0] : { WatchdogTask(); DebugLoggerTask(); }
 #endif
 void WatchdogTask();
+void DebugLoggerTask();
 
 #endif
 

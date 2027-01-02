@@ -42,6 +42,7 @@
             <Port Location="XS1_PORT_8B"  Name="PORT_USB_RXD"/>
             <Port Location="XS1_PORT_16B"  Name="PORT_MCLK_COUNT"/>
             <Port Location="XS1_PORT_4F"   Name="PORT_4F_CTRL"/>
+            <Port Location="XS1_PORT_1D"   Name="PORT_UART_TX"/>
           </Tile>
           <Tile Number="1" Reference="tile[1]">
             <!-- idle in rev-B -->

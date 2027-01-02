@@ -569,3 +569,12 @@
 2. 现状：rev-C′/″ 未覆写 VendorRequests（保持默认 STALL）、XUA_USB_CONTROL_DESCS=0；vendor 固件亦然（3 接口 = AC/AS/DFU，无 vendor 控制接口）。
 3. **P4 设计草案（备案未实现）**：用 `VendorRequests()` 覆写——bmRequestType 0x40(H2D)/0xC0(D2H) vendor device；bRequest 自定（避开 DFU 0xF1、MSOS 0x20）；wValue=cmd、wIndex=arg、wLength=len，data stage 走 XUD_GetBuffer/XUD_DoGetRequest；**只应答自定义 bRequest，其余 return XUD_RES_ERR 走原 STALL 路径**（不破坏标准/DFU）。参数传 AudioHub：同 tile → 全局数组+序号，asm ldw 读（同 g_wd_host_configured 法）；大参数可经 VENDOR_REQUESTS_PARAMS 织入 chanend。DSP 挂点仍为 0x40dac 循环（dp+0x3a54/3a58 缓存后、bitrev 前）。
 4. 旁注：app2 0x4175e 通道命令分发器（opcode 0x00–0x22/0x30/0x40–42/0x51–52/0x70）与 lib_xua 本版控制接口 opcode 对不上 → vendor 自有协议，用途待定，不影响 P4 路线。
+
+### 阶段 XIV：调试腿（UART + USB 0xE0 状态块）—— rev-C‴（2027-01-02 续9）
+1. XN +`PORT_UART_TX`=XS1_PORT_1D（pin X0D11，单独别名，vendor 未用）。
+2. `dbg.c`：`g_dbg_samfreq/dsdmode/hwcount/4f/wdticks` 全局；**覆写 VendorRequests()**（lib_xua weak）——只应答 bmRequestType 0xC0 (D2H vendor device) + bRequest **0xE0** → XUD_DoGetRequest 32B dbg_status_t {magic 0x52433344, version, samfreq, dsdmode, hwcount, reg4f, hostconfigured, wdticks}；其余 XUD_RES_ERR（STALL=默认/vendor 一致）。
+3. `dbg.xc`：DebugLoggerTask（USER_MAIN_CORES `{ WatchdogTask(); DebugLoggerTask(); }`）：每 200ms 轮询，状态变化时 bit-bang UART 115200 8N1 @1D 输出 `SR= D= HW= F= H= W=`（含开机 banner）。
+4. hwctrl.xc AudioHwConfig 写 g_dbg_*（4F 影子=peek(p_4f)）；watchdog.xc 每 tick 写 g_dbg_wdticks=i+1。
+5. 构建 2553612B .xe md5 0fc3dc72…；符号验证 DebugLoggerTask/VendorRequests/g_dbg_samfreq/AudioHwConfig/WatchdogTask 全在；描述符仍 0200/0212/88E2 ✓。
+6. 移植：tile0 45604→b1 31811/38884；w2=3d17942e；**udp3ii_revc4_dfu.bin SHA256=DDF698FFC391A7BA423C8E0E1DE0230EB1D28C38443D343FF9D14A06B1F80D95**；锚点过。主机工具 scripts/dbg_status.py。
+7. **F12 收尾结论（同轮）**：4F 四个调用点全对清（mask1/mask2/mask8，无 mask4）→ **bit2 未用**；4C（dp[0x819]，0x44a6c/0x44a88）只有 init/disable、无消费者（同 app2 4A/4B/4E）；全端口表里无 I2C 类消费者 → **vendor 无 DAC 初始化，ES9038 上电自由运行=原设计** → F12 风险消除（rev-C 与厂商一致）。

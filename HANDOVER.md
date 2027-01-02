@@ -14,7 +14,7 @@
 | 设备现状 | rev-A 自制固件在机（USB 静默变砖），**已送原厂售后维修中**（2027-01-02），等寄回 |
 | 终极目标 | lib_xua 开源栈重建固件：恢复 USB → bring-up 出声 → 描述符身份 → EP0 vendor → DSP 注入 |
 | 路线 | **路线 v2（免 XTAG/免焊接）**：售后修复原厂 → DFU 刷 rev-C（含 60s 看门狗自救）→ canary 验证链 |
-| 最新固件 | **rev-C″**（rev-C′ + PORT_4F 家族选择驱动）：`udp3ii_revc3_dfu.bin`，119808B，w2=8462ee4c，SHA256=84C8BB03BF647BAC6FB6640E0FAB7919F117786AA00E59FAAA5E207164B020E2。**尚未刷入任何设备（纯待命）**。rev-C′（SHA AD74834E…，无 4F 驱动）与 rev-C 原版（SHA 9AAE8A1E…）均已废弃勿刷。xsim/Ghidra/复现性四重验证继续有效（看门狗未动） |
+| 最新固件 | **rev-C‴**（rev-C″ + 调试腿：UART 115200@1D + USB vendor 0xE0 状态块）：`udp3ii_revc4_dfu.bin`，119808B，w2=3d17942e，SHA256=DDF698FFC391A7BA423C8E0E1DE0230EB1D28C38443D343FF9D14A06B1F80D95。**尚未刷入任何设备（纯待命）**。rev-C″（84C8BB03…）、rev-C′（AD74834E…）、rev-C（9AAE8A1E…）均已废弃勿刷。xsim/Ghidra/复现性四重验证继续有效（看门狗未动） |
 | 本仓库 | 分析结论 + 可复现脚本 + 构建产物源码（不含任何原厂二进制） |
 | 服务器 | 云构建机（Ubuntu，XTC 15.3.0 完整环境）。**IP/凭据见本地 `LOCAL-ACCESS.md`（不入库）** |
 | 下一步 | 见 §10 playbook。第一动作永远是：**机器寄回后验机（枚举+出声），再谈刷写** |
@@ -131,7 +131,7 @@
 ### 5.3 镜像产物（待命三件套）
 | 文件 | 位置 | 用途 |
 |---|---|---|
-| `udp3ii_revc3_dfu.bin` | 工作区 `.temp\` | **rev-C″ 待刷镜像**（SHA256 见 §0）；旧 rev-C′/rev-C 已废弃 |
+| `udp3ii_revc4_dfu.bin` | 工作区 `.temp\` | **rev-C‴ 待刷镜像**（SHA256 见 §0）；旧 rev-C″/rev-C′/rev-C 已废弃 |
 | `udp3ii_fw_patchtest_crc.bin` | 工作区 `dump\` | **canary**：原厂镜像仅改 iManufacturer 一串（曾实机验证枚举+出声） |
 | `udp3ii_fw_upload_20261231_212250.bin` | 工作区 `dump\` | 原厂升级镜像备份（刷写工具的默认自动恢复源） |
 
@@ -152,7 +152,7 @@ python <repo>\firmware-rev-c\build\port_revc.py     # xobjdump --split → 拉�
 
 # ③ 容器移植 + w2 重算 + 自检（脚本: firmware-rev-c\build\port_revc2.py）
 python <repo>\firmware-rev-c\build\port_revc2.py    # 双流压缩(b1/b2)、塞容器、E2 CRC、bitrev、输出 udp3ii_revc_dfu.bin
-# 预期输出(rev-C″): b1: 44568→31004/38884 | b2 回环 OK | w2=8462ee4c | magic+引导段 same
+# 预期输出(rev-C‴): b1: 45604→31811/38884 | b2 回环 OK | w2=3d17942e | magic+引导段 same
 
 # ④ 复现验证（可选，firmware-rev-c\build\port_revc2_rebuild.py）
 python <repo>\firmware-rev-c\build\port_revc2_rebuild.py
@@ -178,7 +178,7 @@ python <repo>\firmware-rev-c\build\port_revc2_rebuild.py
 1. **L1 canary 重演**：先刷 `udp3ii_fw_patchtest_crc.bin`（原厂+1 字符串，曾实机验证）：
    `python scripts\dfu_flash.py dump\udp3ii_fw_patchtest_crc.bin --execute --yes`
    → 枚举+出声 = 整条 DFU/容器/boot 链路在修好的机器上仍健康。**失败则停，机器状态与固件无关，找售后**。
-2. **L2 监视刷写**：`scripts\flash_and_watch.ps1 -Image udp3ii_revc3_dfu.bin`（USB 轮询；监视 VID_152A 与 VID_20B1 双身份；自动判读 SUCCESS / FACTORY / CYCLING / WATCHDOG? / UNCLEAR，日志落盘）。
+2. **L2 监视刷写**：`scripts\flash_and_watch.ps1 -Image udp3ii_revc4_dfu.bin`（USB 轮询；监视 VID_152A 与 VID_20B1 双身份；自动判读 SUCCESS / FACTORY / CYCLING / WATCHDOG? / UNCLEAR，日志落盘）。
    - **L2.5 刷后回读对账**（脚本默认开启，`-NoVerifyDump` 关闭）：dfu_flash.py `--verify-dump` 以 DFU Upload 回读机内镜像比对 SHA256。canary（原厂系）必然可用；rev-C 视其 DFU server 响应尽力而为，回读失败不判砖。
 3. **L3 固件看门狗**（已在 rev-C 内）：60s 无 host configured → 擦升级镜像头扇区 → PLL 复位 → 落工厂区 → 原厂固件复活。见 §8。
 4. **L4 主机侧兜底**：`python scripts\dfu_flash.py --revert-factory --yes`（原厂固件活着时的软恢复通道）。
@@ -286,6 +286,7 @@ P4 功能开发（严格顺序，每步独立验证）：描述符身份 → EP0
 6. **rev-C′ parity 修复（已处理，2027-01-02）**：rev-C 的 DFU 态 PID=0x58E2 不匹配驱动 INF 等 10 项差异已修 → rev-C′（`udp3ii_revc2_dfu.bin`，w2=a6e9c3f7，SHA256=AD74834E…）。修 4 处：DFU_PID→PID_AUDIO_2、OUTPUT_VOLUME_CONTROL 0、BCD_DEVICE 0x0212、关 BOS/MSOS + 字符串对齐；快照 `firmware-rev-c/xua_conf.h`。遗留到 rev-D 的功能 parity：DSD altset、32bit、768k。
 7. **4F 家族选择位（已修，rev-C″，2027-01-02）**：vendor 在采样率/模式钩子（0x40aa4 = lib_xua `AudioHwConfig()` 的对应物）里翻 PORT_4F：bit0=44.1 族 / bit1=48 族 / bit3=DSD。rev-C″ 已加 XN `PORT_4F_CTRL` + `hwctrl.xc` 覆写 AudioHwConfig 复刻（`firmware-rev-c/hwctrl.xc`）→ `udp3ii_revc3_dfu.bin`（w2=8462ee4c）。详见 notes 阶段 XI 续 / XII。
 8. **P4 前置（EP0 vendor 注入图谱，notes 阶段 XIII）**：lib_xua 自带 `VendorRequests()` weak 钩子（xua_endpoint0.c:916，默认 STALL）+ `VENDOR_REQUESTS_PARAMS` + 官方样例 `tests/.../test_dfu/src/vendorrequests.c`——P4 只需覆写该钩子，无需改厂商 blob；rev-C″ 未覆写（行为=默认 STALL）。
+9. **调试腿（rev-C‴，2027-01-02）**：① UART TX 115200 8N1 @ PORT_UART_TX (XS1_PORT_1D, pin X0D11, 无别名, vendor 未用)，`dbg.xc` DebugLoggerTask 每 200ms 轮询、状态变化打一行 `SR= D= HW= F= H= W=`；② USB vendor request **0xE0**（bmRequestType 0xC0 D2H vendor device）返回 32B 状态块（magic 'RC3D'、samfreq、dsdmode、hwcount、reg4f、hostconfigured、wdticks），其余仍 STALL；dbg.c 覆写 VendorRequests；③ watchdog 每 tick 写 g_dbg_wdticks；④ 主机工具 `scripts/dbg_status.py`。
 
 ---
 

@@ -19,11 +19,13 @@
 
 | 文件 | md5 | 说明 |
 |---|---|---|
-| `udp3ii.xn` | 48004d4beed3a089a908f9b6b5c048b8 | XN 板文件（21 行端口对齐，rev-C 终版）。**rev-C″ 更新**：+`PORT_4F_CTRL`（tile0）→ md5 变为 d9fe94630e4c74099caa141ac0032664 |
-| `user_main.h` | 401bef7e378f37111b254fbd23481cb1 | USER_MAIN_CORES 尾部注入 WatchdogTask |
+| `udp3ii.xn` | 30386de38fe2595919de70a4916901c5 | XN 板文件（rev-C‴ 终版：+ PORT_4F_CTRL(4F) + PORT_UART_TX(1D) ） |
+| `user_main.h` | 6c10b151385f10b14a25939f2c3311ea | USER_MAIN_CORES：WatchdogTask + DebugLoggerTask |
 | `watchdog.c` | b519ed57dd68df683f2729de128dd174 | `g_wd_host_configured` + `UserHostActive`（C 侧，覆盖 lib_xua weak 钩子） |
-| `watchdog.xc` | ccf9199d328d92d98b48ca9c04a9e203 | 看门狗任务（产线版，60s 窗口，asm ldw 读 flag） |
-| `hwctrl.xc` | 43f9986288797356307f839a2647493c | **rev-C″**：AudioHwConfig 覆写 → PORT_4F（bit0=44.1 族 / bit1=48 族 / bit3=DSD） |
+| `watchdog.xc` | 60aebd2cfb15757a53abf4ce2e956c7c | 看门狗任务（60s 窗口，asm ldw 读 flag；rev-C‴ 加 g_dbg_wdticks 计数） |
+| `hwctrl.xc` | 1a702bf04041a700652725e92fe8df78 | **rev-C″**：AudioHwConfig 覆写 → PORT_4F（bit0=44.1 族 / bit1=48 族 / bit3=DSD）；rev-C‴ 加 dbg 状态发布 |
+| `dbg.c` | 63c8f568d1eb5977f15c6287d080ba87 | **rev-C‴**：g_dbg_* 全局 + VendorRequests 覆写（USB 0xE0 读 32B 状态块；其余仍 STALL） |
+| `dbg.xc` | e347844bdeebc099d28b3fff5c9c9552 | **rev-C‴**：UART 115200 8N1 bit-bang @ PORT_UART_TX(1D) 日志任务（状态变化打行） |
 
 ## 目录
 
@@ -65,3 +67,15 @@
   `fam44 = (45158400 % samFreq == 0)`（vendor「44100<<10 能被当前率整除」判族）；`bit0=fam44, bit1=!fam44, bit3=(dsdMode==1||2)`；`peek(p_4f)` 读-改-写
 - 结果：`udp3ii_revc3_dfu.bin` 119808B，w2=`8462ee4c`，SHA256=`84C8BB03BF647BAC6FB6640E0FAB7919F117786AA00E59FAAA5E207164B020E2`；tile0 44568→b1 31004/38884
 - rev-C′（AD74834E…）已废弃勿刷
+
+## rev-C‴（2027-01-02 调试腿版，当前 canonical）
+
+在 rev-C″ 基础上加调试腿（不动 4F 逻辑/看门狗/描述符）：
+
+- `udp3ii.xn`：+`PORT_UART_TX`（XS1_PORT_1D，pin X0D11，无别名冲突，vendor 未用）
+- `dbg.c`：全局状态 `g_dbg_*` + **覆写 `VendorRequests()`**——仅应答 bmRequestType=0xC0（D2H vendor device）、bRequest=0xE0 → `XUD_DoGetRequest` 返回 32B `dbg_status_t`{magic 'RC3D'、version、samfreq、dsdmode、hwcount、reg4f、hostconfigured、wdticks}；其余仍 `XUD_RES_ERR` → STALL（= vendor 默认行为）
+- `dbg.xc`：`DebugLoggerTask`（USER_MAIN_CORES 注入；每 200ms 轮询，状态变化打一行 `SR= D= HW= F= H= W=`；115200 8N1 bit-bang）
+- `hwctrl.xc`：AudioHwConfig 写入 g_dbg_*（4F 影子=peek(p_4f)）；`watchdog.xc`：每 tick 写 `g_dbg_wdticks`
+- 主机工具：`scripts/dbg_status.py`（读 0xE0 状态块；旧固件回 STALL）
+- 结果：`udp3ii_revc4_dfu.bin` 119808B，w2=`3d17942e`，SHA256=`DDF698FFC391A7BA423C8E0E1DE0230EB1D28C38443D343FF9D14A06B1F80D95`；tile0 45604→b1 31811/38884
+- rev-C″（84C8BB03…）已废弃勿刷
