@@ -28,7 +28,7 @@
 | P0-5c | 回读失败仅打印提示，程序仍可能返回成功 | `dfu_flash.py:343-344`（print 后继续）→ `:352-353` `return 0 if ok` | **成立** | 回读失败返回独立非零码（或 `--verify-dump` 改严格语义） |
 | P1-1 | 报告 T5 的 `9AAE8A1E…` 属旧 rev-C；缺版本×验证矩阵 | `notes/watchdog-sim-report.md:96`（9AAE8A1E / w2 86ec4b09）；`ARTIFACTS.md:14` 注明该哈希=旧 rev-C 原版（已废弃）；`:27` watchdog.xc md5 60aebd2c… ≠ 报告 `:94` 的 ccf9199d… | **成立** | 建"版本×证据"矩阵：rev-C‴ 哪些可继承、哪些待重跑；未重跑标"待验证" |
 | P1-2 | 包内路径失效；构建脚本含原机绝对路径 | `dfu_flash.py:32-35` 用 `HERE/dump`，包内 dump 在 `early_dfu_probe/dump/`；`port_revc*.py:5-7`、`flash_and_watch.ps1:75` 硬编码 `C:\Users\Hanaue\...` | **成立** | 路径改 env/相对兜底 + 明确错误提示 + 依赖清单 + 只读自检 |
-| P1-3 | 敏感材料隔离与 Git 历史敏感信息核查 | 包内 `credentials/` 为 2027-01-02 按用户指示加入；本次独立复核：`git log --all -S <服务器 IP 字面量>` 空、`-S "OPENSSH PRIVATE KEY"` 空、HEAD 树无 IP、无 tracked 凭据文件 | **部分成立**（历史清白；建议另出无凭据可分享版；若包已超授权范围流转→由所有者评估轮换） | 生成脱敏可分享版（不含 credentials/ 与 LOCAL-ACCESS.md）；本地版保留 |
+| P1-3 | 敏感材料隔离与 Git 历史敏感信息核查 | 包内 `credentials/` 为 2027-01-02 按用户指示加入；本次独立复核：`git log --all -S <服务器 IP 字面量>` 空、`-S <私钥头标记>` 空、HEAD 树无 IP、无 tracked 凭据文件 | **部分成立**（历史清白；建议另出无凭据可分享版；若包已超授权范围流转→由所有者评估轮换） | 生成脱敏可分享版（不含 credentials/ 与 LOCAL-ACCESS.md）；本地版保留 |
 | P1-4 | 关键结论缺证据等级；DSP 周期预算为静态估算 | `offline-research-XVI.md` 0 处"推断"标注；XVII 3 处；`feature-porting-roadmap.md` 1 处；DSP 预算（55008B/2604 槽）为静态测算 | **成立** | XVI/XVII/roadmap 补"实测 / 静态 / 推断 / 待验证"标签；性能表述改"估算 + 测量条件 + 验收方法" |
 
 **统计**：P0 5 项（每条拆出 3 个子点）全部成立；P1 4 项中 3 成立、1 部分成立。**合计 7 成立 / 2 部分成立 / 0 不成立。**
@@ -71,7 +71,7 @@
 
 ## 5. 本轮独立复核记录
 
-- git 全历史敏感扫描：`git log --all -S <服务器 IP 字面量>` 空、`git log --all -S "OPENSSH PRIVATE KEY"` 空、`git grep <服务器 IP 字面量> HEAD` 空、`git ls-files` 无凭据类文件 → 支撑 P1-3 的"历史清白"。
+- git 全历史敏感扫描：`git log --all -S <服务器 IP 字面量>` 空、`git log --all -S <私钥头标记>` 空、`git grep <服务器 IP 字面量> HEAD` 空、`git ls-files` 无凭据类文件 → 支撑 P1-3 的"历史清白"。
 - 逐条源码核对：watchdog.xc / watchdog.c / flash_and_watch.ps1 / dfu_flash.py / acceptance-day-cheatsheet.md / watchdog-sim-report.md / ARTIFACTS.md / offline-research-XVIII.md / risk-register.md / HANDOVER §7-8 / README 风险小节。
 - 未做：未运行 xsim、未连接服务器、未操作设备（与审核报告的静态审查边界一致）。
 
