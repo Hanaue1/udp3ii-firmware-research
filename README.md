@@ -27,6 +27,7 @@
 | XIV | **rev-C‴（当前 canonical）**：调试腿（UART 115200@1D + vendor 0xE0 状态块）+ 全链路审核 11/11 零不一致 | ✅ 待实刷 |
 | XV | 等待期离线研究 7 项：datasheet 证 4F 非 DAC 配置线、DSP 桩构建实测（b1 +247B）、通道协议 opcode 清单、SPDIF RX / 768k 审计、0xE1 预览 | ✅ |
 | XVI | 等待期离线研究 6 项：tile0 侧 RPC 调用者定位、CRT 表无余槽、DSP 资源账、PEQ 定点原型（SNR 126.5/118.7 dB）、dbg_status 0xE1 写命令、工厂区对比（无 dump 关闭） | ✅ |
+| XVII | 剩余 5 项：tile1 服务 = UAC 时钟控制面代理（entity 0x28/0x29）、SPDIF RX 线程 0x41208 + 三档数据通路、F1 施工图、768k 补丁点清单、INF 无 bcdDevice（驱动无风险）+ 验收日速查 | ✅ |
 | 📋 | 功能移植路线图（参考 JC 产品线；**电脑控台机 M-UI 里程碑立项**） | 规划中 |
 
 详细过程（全部七阶段、含坑清单）见 [`notes/`](notes/)。
