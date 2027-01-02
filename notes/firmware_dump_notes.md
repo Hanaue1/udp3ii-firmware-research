@@ -531,3 +531,11 @@
 3. 重建（2527360B md5 2fab2b62…）；ELF 复读验证：bcdUSB 0200 / bcdDevice 0212 / DFU PID 88E2 / FU 消失 / JC AUDIO 字符串 ✓；WatchdogTask/UserHostActive 符号仍在 ✓。
 4. 移植：port_revc.py（tile0 44372B）→ port_revc2.py → w2=a6e9c3f7 → **udp3ii_revc2_dfu.bin 119808B SHA256=AD74834E81607E50D60E377FBB7449CA2E630583EA3209A870B70AE3431C2E72**（b1 30885/38884、b2 1850/78328，锚点过）。旧 rev-C bin 改名 udp3ii_revc_dfu_old.bin 并退出登记；flash_and_watch.ps1 哈希闸门表换新条目（旧名被拒）。
 5. 文档同步：ARTIFACTS（新锚点）、HANDOVER §0/§5.3/§6/§7/§12.6、firmware-rev-c/README + xua_conf.h 快照、revc-vendor-parity.md 实施记录；备份：本地 revc_old_*.elf、服务器 /tmp/udp3ii_revc_old.xe、/tmp/rsplit_revc_revcold。
+
+### 阶段 XI：F12 追查（一）——纠错 0x416e2 + tile1 引脚认知修正（2027-01-02 续5）
+送修期研究下一站：F12（DAC 初始化/I2C）。第一轮就把两个既有认知纠正了：
+1. **纠错：0x416e2/0x4175e 不是 DAC I2C master**。Ghidra 反编译（.temp/decomp_app2_dac.txt）显示它们是 **xcore 通道协议分发器**：out/outct/chkct token 协议，opcode 0x00–0x22 / 0x30 / 0x40–0x42 / 0x51–0x52 / 0x70，应答通道 dp+0xed0、dp+0xecc；0x4574c/0x457d8 只是 LE 字节序读写打包 helper。阶段 III 笔记该条「DAC I2C master」作废。
+2. **tile1 引脚认知修正**：XS2-UnA-512-TQ128.pkg 的 core=1（tile1）引脚 = 1A–1D、1L–1P、4A–4F、8A–8D（**只缺 1E–1K**——即 rev-A 死的 XUD 组）。tile1 不是无引脚，app2 用 PORT_4A/4B/4E 物理可行。rev-C 的 XN 里 tile1 仍 idle（未用，保留）。
+3. **app2 端口初始化块解码**（0x414ac–0x41600，dp[0x374..] 表）：资源号 `0x10f00`=1P、`0x10d00`=1N（1bit 口 = 0x10000+0x100×序号）、`0x400`=4A、`0x401`=4B、`0x404`=4E、`0x106`=clock → tile1 初始化 **1P/1N（SPDIF RX 输入）+ 4A/4B/4E（4-bit 口）**。0x40126 反编译确认 = SPDIF RX 线程（setclk(0x106,1N) → 0x44f8c(1P) → setc 0x803f/0xf → 循环 0x41208），**只消费 1P/1N/clock**。4A/4B/4E 的句柄（dp[0x377/378/379]）只有 init/disable 小函数引用（setc 8 + setclk 6，与 1P/1N 同形态），全清单找不到消费端 → 用途未定（面板/显示/或 I2C，待更深追踪）。
+4. 「CODECINIT 寄存器表」在 阶段报告.md / 本笔记中查无出处 → 阶段 II 的标签疑为猜测；全镜像 pair-table 扫描未在 app2 数据区检出成对的 ES9038 寄存器表。**F12 仍未解，但范围收窄**：候选 ①tile1 4A/4B/4E ②tile0 4F GPIO Bank（0x40100 控制位）③DAC 上电默认自由运行（无 I2C 初始化）。
+5. 下一步（下轮）：在 app2 找 dp[0x374..378] 端口句柄的**消费函数**（读端口→toggle 的 I2C 位敲 vs 面板扫描）→ 定 4A/4B/4E 用途；若为 I2C → 挖寄存器写序列 → 决定 rev-D 是否复刻。

@@ -278,6 +278,7 @@ P4 功能开发（严格顺序，每步独立验证）：描述符身份 → EP0
 ## 12. 未决问题与观察项
 
 1. 4E/4C 的确切角色（4F 已定=控制 GPIO bank）——出声后用示波器/逻辑分析仪分辨，或反编译 0x47xxx flash 簇。
+   - 2027-01-02 补充（notes 阶段 XI）：TQ128 tile1 实有引脚 1A–1D/1L–1P/4A–4F/8A–8D（只缺 1E–1K）；app2 初始化 1P/1N（=SPDIF RX 线程 0x40126）+ 4A/4B/4E（句柄 dp[0x377..379] 只有 init/disable，消费者未定位）。阶段 III「0x416e2/0x4175e = DAC I2C master」条已证伪（实为通道协议分发器）。
 2. tile1 的 RPC/面板机器细节（未来接管面板功能时需深挖 app2）。
 3. rev-C 看门狗早死盲区（§8.3）。
 4. **仓库历史中的服务器 IP 泄露（已解决）**：旧 commit 的 notes 含 IP；用户拍板选 `git filter-repo` 重写历史 + force push——6 个 commit 全换新 hash，全历史 IP 扫描零残留（2027-01-02）。旧 commit 在 GitHub 缓存中可能短期仍可按 SHA 直链访问（暴露窗口约 1 天、仅 IP+用户名、SSH 为密钥认证）；要彻底清除可联系 GitHub support。
