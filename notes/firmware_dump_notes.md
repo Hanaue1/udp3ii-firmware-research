@@ -557,3 +557,15 @@
 3. 重建：2533816B .xe md5 3d7595a5c3d0e5ed127e19becea3ace0；ELF 复验：AudioHwConfig/AudioHwInit/WatchdogTask/UserHostActive 符号在、描述符仍 rev-C′ 值（bcdUSB 0200/bcdDev 0212/DFU PID 88E2）✓
 4. port：tile0 44568→b1 31004/38884；w2=8462ee4c；**udp3ii_revc3_dfu.bin 119808B SHA256=84C8BB03BF647BAC6FB6640E0FAB7919F117786AA00E59FAAA5E207164B020E2**；锚点过。
 5. 登记：ARTIFACTS（canonical=revc3）、HANDOVER §0/§5.3/§6/§7/§12.7、flash 闸门表换 udp3ii_revc3_dfu.bin 条目（revc2 撤档）、firmware-rev-c 加 hwctrl.xc + xn 更新 + README。旧 revc2（rev-C′）弃用。
+
+### 阶段 XIII：EP0 vendor 注入图谱（P4 前置，2027-01-02 续8）
+1. **lib_xua 现成扩展点（P4 不用碰厂商 blob）**：
+   - `VendorRequests(ep0_out, ep0_in, USB_SetupPacket_t *sp …)` weak 钩子：xua_endpoint0.c:916 在标准/类/DFU 都未处理（result==XUD_RES_ERR）之后调用；默认实现返回 XUD_RES_ERR → STALL（正是我们黑盒实测 vendor 全部 vendor IN 请求 STALL 的原因）。
+   - `VendorAudioRequests(...)`：UAC 类接口请求兜底（xua_endpoint0.c:843 附近）。
+   - `VENDOR_REQUESTS_PARAMS` 宏：把自定义上下文/chanend 织入签名，XUA_Endpoint0 调用链全程透传（main.xc:617）。
+   - `__xua_user_ep0_handler_h_exists__` + `xua_user_ep0_handler.h` include 点（xua_endpoint0.c:852）。
+   - 若要 vendor 专用接口：XUA_USER_INTERFACES / XUA_USER_IN_ENDPOINTS 等 + xua_user_descriptors_*.h / xua_user_ep0_decl.h / xua_user_endpoint_init.h（doc opt_other.rst）。
+   - 官方样例：tests/xua_hw_tests/test_dfu/src/vendorrequests.c（bmRequestType switch；USB_BMREQ_H2D_VENDOR_DEV / D2H_VENDOR_DEV；wIndex=res_id、wValue=cmd_id、wLength=len；XUD_GetBuffer / XUD_DoGetRequest / XUD_DoSetRequestStatus）。
+2. 现状：rev-C′/″ 未覆写 VendorRequests（保持默认 STALL）、XUA_USB_CONTROL_DESCS=0；vendor 固件亦然（3 接口 = AC/AS/DFU，无 vendor 控制接口）。
+3. **P4 设计草案（备案未实现）**：用 `VendorRequests()` 覆写——bmRequestType 0x40(H2D)/0xC0(D2H) vendor device；bRequest 自定（避开 DFU 0xF1、MSOS 0x20）；wValue=cmd、wIndex=arg、wLength=len，data stage 走 XUD_GetBuffer/XUD_DoGetRequest；**只应答自定义 bRequest，其余 return XUD_RES_ERR 走原 STALL 路径**（不破坏标准/DFU）。参数传 AudioHub：同 tile → 全局数组+序号，asm ldw 读（同 g_wd_host_configured 法）；大参数可经 VENDOR_REQUESTS_PARAMS 织入 chanend。DSP 挂点仍为 0x40dac 循环（dp+0x3a54/3a58 缓存后、bitrev 前）。
+4. 旁注：app2 0x4175e 通道命令分发器（opcode 0x00–0x22/0x30/0x40–42/0x51–52/0x70）与 lib_xua 本版控制接口 opcode 对不上 → vendor 自有协议，用途待定，不影响 P4 路线。

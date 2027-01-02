@@ -285,6 +285,7 @@ P4 功能开发（严格顺序，每步独立验证）：描述符身份 → EP0
 5. Thesycon 驱动对新 bcdDevice 的行为（描述符身份阶段验证）。
 6. **rev-C′ parity 修复（已处理，2027-01-02）**：rev-C 的 DFU 态 PID=0x58E2 不匹配驱动 INF 等 10 项差异已修 → rev-C′（`udp3ii_revc2_dfu.bin`，w2=a6e9c3f7，SHA256=AD74834E…）。修 4 处：DFU_PID→PID_AUDIO_2、OUTPUT_VOLUME_CONTROL 0、BCD_DEVICE 0x0212、关 BOS/MSOS + 字符串对齐；快照 `firmware-rev-c/xua_conf.h`。遗留到 rev-D 的功能 parity：DSD altset、32bit、768k。
 7. **4F 家族选择位（已修，rev-C″，2027-01-02）**：vendor 在采样率/模式钩子（0x40aa4 = lib_xua `AudioHwConfig()` 的对应物）里翻 PORT_4F：bit0=44.1 族 / bit1=48 族 / bit3=DSD。rev-C″ 已加 XN `PORT_4F_CTRL` + `hwctrl.xc` 覆写 AudioHwConfig 复刻（`firmware-rev-c/hwctrl.xc`）→ `udp3ii_revc3_dfu.bin`（w2=8462ee4c）。详见 notes 阶段 XI 续 / XII。
+8. **P4 前置（EP0 vendor 注入图谱，notes 阶段 XIII）**：lib_xua 自带 `VendorRequests()` weak 钩子（xua_endpoint0.c:916，默认 STALL）+ `VENDOR_REQUESTS_PARAMS` + 官方样例 `tests/.../test_dfu/src/vendorrequests.c`——P4 只需覆写该钩子，无需改厂商 blob；rev-C″ 未覆写（行为=默认 STALL）。
 
 ---
 
