@@ -54,3 +54,14 @@
 ## 附：文件变更
 
 新增 `notes/offline-research-XVII.md`、`notes/acceptance-day-cheatsheet.md`；改 `README.md`（里程碑 XVII）、`HANDOVER.md` §12.13。
+
+## 验收注记（同日复核，证据等级澄清）
+
+逐项抽查后，以下三点从「结论」降级为「推断/未定」，证据链其余部分复核通过（见验收报告）：
+
+1. **0x2a/0x2b 无实体对应**：vendor AC 描述符只登记了 CLOCK_SELECTOR 40 / CLOCK_SOURCE 41 / IT 2 / OT 20 四个实体；42/43 不在其中 → 「0x2a/0x2b = entity」为未定（也可能是 bRequest 或复合字段），其 opcode 3 分支行为已实证、归属待定。
+2. **「SPDIF 解码」定性为强推断而非实证**：三数据通路（crc32×6 + outpw×58 + 查表 + setc 0x17）结构符合位级流解码，且沿用阶段 XI 的 1P/1N + setc 序号证据；但代码中未见 biphase/preamble 直接证据。待实机或更多函数反编译定案。
+3. **param_4 通道归属为推断**：`out(param_4,4)`（L466）实证存在；把它归入「tile1 服务协议」的依据是 app2 分发器存在 opcode 2/4/8 分支（间接吻合），但 param_4 通道是否直达 0x4175e 未验证。
+4. 项 4「描述符条件块只覆盖到 96000」为部分核实（grep 见条件到 96000 与 CHARIFY_SR(MAX_FREQ_FS) 路径，未逐条核实 176.4/192k 在描述符中的呈现方式）。
+
+复核通过的实证锚点：0x41ae0 的 opcode 发送行（decomp L466/507/509/537/546）、entity 比较值 0x28/0x29/2a/2b（L495-522）、parity 报告 L28/L36 的 CLOCK_SOURCE 41 / CLOCK_SELECTOR 40、0x41208 ratio 分派（L137-147）、三数据通路 crc32/outpw 计数、INF 只匹配 VID_152A&PID_88E2（无 bcdDevice）。
