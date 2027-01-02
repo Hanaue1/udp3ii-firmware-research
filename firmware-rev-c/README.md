@@ -35,9 +35,22 @@
 
 ## 从零重建
 
-命令级流程见 `HANDOVER.md` §6（可复制粘贴）。预期输出：
-`b1: 45628→31625/38884`、`b2 回环 OK`、`w2=86ec4b09`、
-`SHA256=9AAE8A1E4502B04FCC2B447207E7D1C078BDBD94C7283544BE5AAA0E9CE49E8B`（与 `ARTIFACTS.md` 登记一致）。
+命令级流程见 `HANDOVER.md` §6（可复制粘贴）。预期输出（rev-C′）：
+`b1: 44372→30885/38884`、`b2 回环 OK`、`w2=a6e9c3f7`、
+`SHA256=AD74834E81607E50D60E377FBB7449CA2E630583EA3209A870B70AE3431C2E72`（与 `ARTIFACTS.md` 登记一致）。
 
 > 注意：`port_revc.py` / `port_revc2_rebuild.py` 的服务器地址用环境变量
 > `UDP3II_SERVER`（真实 IP 见本地 `LOCAL-ACCESS.md`，不入库）。
+
+## rev-C′（2027-01-02 parity 修复后，当前 canonical）
+
+在 rev-C 基础上按 `notes/revc-vendor-parity.md` 修复 USB 描述符对齐（**不动 watchdog / XN**）：
+
+- `xua_conf.h`（快照见本目录，md5 `e50baf60d0445a646f3356e8095ec47e`）：
+  `DFU_PID → PID_AUDIO_2`（DFU 态 PID=0x88E2，匹配 J.C 驱动 INF 唯一硬件 ID）、
+  `OUTPUT_VOLUME_CONTROL 0`（去 Feature Unit）、
+  `#undef` 后 `BCD_DEVICE_J/M/N = 0x02/0x1/0x2`（`work/shared/version.h` 里预定义 0x0920，必须 undef）、
+  `VENDOR_STR "JC AUDIO"`、`PRODUCT_STR_A2 "JC USB Audio 2.0"`
+- `lib_xua/src/core/endpoint0/xua_endpoint0.c`：`_XUA_ENABLE_BOS_DESC` 的 `#if XUA_DFU_EN` 分支 `(1)→(0)`（关 BOS/MSOS，bcdUSB 回 0x0200；该开关在源码里硬编码，只能改 .c）
+- 结果：`udp3ii_revc2_dfu.bin` 119808B，w2=`a6e9c3f7`，SHA256=`AD74834E81607E50D60E377FBB7449CA2E630583EA3209A870B70AE3431C2E72`；tile0 44372→b1 30885/38884
+- 旧 rev-C（9AAE8A1E…）已废弃勿刷；见 ARTIFACTS.md

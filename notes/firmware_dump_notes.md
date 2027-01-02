@@ -523,3 +523,11 @@
 2. 次要差异清单：P2 BOS/MSOS 被启用（bcdUSB 0x0201 + MSOS 声明 DFU 口 WinUSB；vendor 无，0x0200）→ 建议关（需 patch xua_endpoint0.c 的 _XUA_ENABLE_BOS_DESC 判定）；P3 Feature Unit 10 存在（vendor 无 FU，IT2→OT20 直连；OUTPUT_VOLUME_CONTROL 默认 1）→ 建议 `OUTPUT_VOLUME_CONTROL 0`；P4 位深/DSD altset（vendor alt1 32bit/alt2 24bit/alt3 DSD；rev-C alt1 24bit/alt2 16bit 无 DSD）；P5 最高采样率（vendor wMaxPk 776≈768k；rev-C 200/MAX_FREQ 192000）；P6 bcdDevice（vendor 0x0212；rev-C 0x0920）；P7 字符串（"XMOS" 前缀 + 产品串带 "(rev-A)"）；P8 bNumConfigurations 1 vs 2；P9 DFU bmAttributes 0x0F vs 0x07；P10 iSerialNumber 0 vs 2（空串）。
 3. 一致项（✓）：VID/PID、UAC2 结构、时钟源 41/选择器 40、IT 2/OT 20 编号、异步反馈 EP81(4B,bInt4)、DFU runtime IF2(FE/01/01)、DFU func(250/64/0x0110)、2ch out/0 in、自供电。
 4. 结论：**首刷前做 rev-C′**（xua_conf.h 4 处 + xua_endpoint0.c 1 处 → 重建 → 重跑 port 流水线 → 新 bin → 更新 ARTIFACTS/HANDOVER 的全部 SHA 引用）。修完 P1 后 DFU 救援链与厂商行为一致。
+
+### 阶段 X：rev-C′ — 描述符 parity 修复落地（2027-01-02 续4）
+按阶段 IX 审计执行 rev-C′，**只改 USB 描述符层，不动看门狗/XN**：
+1. xua_conf.h 4 处：DFU_PID→(PID_AUDIO_2)（删 0xD000+ 偏移）→ DFU 态 PID=0x88E2；OUTPUT_VOLUME_CONTROL (0) → 去 Feature Unit；BCD_DEVICE_J/M/N = 0x02/0x1/0x2 —— 坑：work/shared/version.h 预定义了 9/2/0(0x0920) 且先被 include，必须 #undef 再重定义（第一轮重建白跑）；VENDOR_STR "JC AUDIO"；PRODUCT_STR_A2 "JC USB Audio 2.0"。
+2. xua_endpoint0.c：_XUA_ENABLE_BOS_DESC 的 #if XUA_DFU_EN 分支 (1)→(0)（关 BOS/MSOS，bcdUSB 回 0x0200）。lib_xua 里此开关硬编码，只能改源码。
+3. 重建（2527360B md5 2fab2b62…）；ELF 复读验证：bcdUSB 0200 / bcdDevice 0212 / DFU PID 88E2 / FU 消失 / JC AUDIO 字符串 ✓；WatchdogTask/UserHostActive 符号仍在 ✓。
+4. 移植：port_revc.py（tile0 44372B）→ port_revc2.py → w2=a6e9c3f7 → **udp3ii_revc2_dfu.bin 119808B SHA256=AD74834E81607E50D60E377FBB7449CA2E630583EA3209A870B70AE3431C2E72**（b1 30885/38884、b2 1850/78328，锚点过）。旧 rev-C bin 改名 udp3ii_revc_dfu_old.bin 并退出登记；flash_and_watch.ps1 哈希闸门表换新条目（旧名被拒）。
+5. 文档同步：ARTIFACTS（新锚点）、HANDOVER §0/§5.3/§6/§7/§12.6、firmware-rev-c/README + xua_conf.h 快照、revc-vendor-parity.md 实施记录；备份：本地 revc_old_*.elf、服务器 /tmp/udp3ii_revc_old.xe、/tmp/rsplit_revc_revcold。

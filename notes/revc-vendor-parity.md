@@ -69,3 +69,12 @@
 ## 对现有保险层的意义
 - P1 修复前：rev-C 刷入后若主机发起 DFU（L4 revert-factory / 重刷 / 回读），设备会以 0x58E2 掉入「无驱动」DFU 态（需断电才回 rev-C 应用态）——**不会变砖，但救援链断一条**。
 - P1 修复后：DFU 态与运行时同 PID（88E2），J.C 驱动全程绑定，与厂商行为一致。
+
+## 实施记录（rev-C′，2027-01-02 已落地验证）
+
+按上方「处置建议」执行并逐项复读 ELF 验证：
+- ✅ bcdUSB 0x0200（BOS/MSOS 关）· bcdDevice **0x0212** · DFU 态 PID **0x88E2** · Feature Unit 消失（无 `12 24 06`）· 字符串 `JC AUDIO` / `JC USB Audio 2.0` / `JC AUDIO Clock Selector`（"rev-A" 已清）
+- 新 .xe：2527360B，md5 `2fab2b627b9fd7545851e3c5dc489d33`；新镜像 `udp3ii_revc2_dfu.bin`：119808B，**w2 = a6e9c3f7**，**SHA256 = AD74834E81607E50D60E377FBB7449CA2E630583EA3209A870B70AE3431C2E72**；tile0 44372→b1 30885/38884；锚点（magic+引导段）过
+- 踩坑：`BCD_DEVICE_J/M/N` 在 `work/shared/version.h` 里预定义为 9/2/0（=0x0920）且被 xua_conf.h 顶部 include 抢先——必须 `#undef` 后再 `#define`（第一轮重建因此白跑）
+- 旧 rev-C（9AAE8A1E…）已废弃勿刷；备份：`.temp\revc_old_image_n0c*_2.elf`、`.temp\udp3ii_revc_dfu_old.bin`、服务器 `/tmp/udp3ii_revc_old.xe`、`/tmp/rsplit_revc_revcold/`
+- 未动：watchdog.c/.xc、udp3ii.xn、user_main.h（xsim/Ghidra/复现性结论继续有效；看门狗符号仍在）
