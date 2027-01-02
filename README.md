@@ -21,13 +21,18 @@
 | V | **lib_xua 源码重建：云服务器构建环境全绿**（XTC 15.3.0 + 15 模块依赖树，5 配置 .xe 产出） | ✅ |
 | VI | 定制 XN 板文件（rev-A/rev-B）+ 实机验证 | ⚠️ rev-A 刷后 USB 静默（根因：TQ128 的 tile1 无引脚）；rev-B 对账发现端口错位，未刷 |
 | VII | **rev-C 交付**：端口表逐口对齐厂商 + 60s 看门狗自救 + 四重验证（xsim 行为/Ghidra 静态/构建复现 SHA256 逐位一致）+ HANDOVER 交接 | ✅ |
+| VIII | 事无巨细 git 交接 + 历史脱敏（filter-repo 全历史重写，IP 零残留）+ 刷写保险栈硬化（L0 哈希闸门 / L2.5 回读 / 双 VID 判读） | ✅ |
+| IX~XII | parity 审计（DFU 态 PID 高危→修复）→ rev-C′；4F 控制位语义钉死 → rev-C″；F12 定案（ES9038 自由运行=原设计） | ✅ |
+| XIII | EP0 vendor 注入图谱（lib_xua VendorRequests weak 钩子，P4 前置） | ✅ |
+| XIV | **rev-C‴（当前 canonical）**：调试腿（UART 115200@1D + vendor 0xE0 状态块）+ 全链路审核 11/11 零不一致 | ✅ 待实刷 |
+| 📋 | 功能移植路线图（参考 JC 产品线；**电脑控台机 M-UI 里程碑立项**） | 规划中 |
 
 详细过程（全部七阶段、含坑清单）见 [`notes/`](notes/)。
 
 ## 仓库结构
 
 ```
-notes/                 全程研究笔记（I~V 阶段，含所有破解与修正记录）
+notes/                 全程研究笔记（I~XIV 阶段，含所有破解与修正记录）+ feature-porting-roadmap.md 功能移植路线图
 scripts/               可复用工具链
   ├─ dfu_flash.py      DFU 刷写+自动恢复+CRC 自检（Thesycon API，jc/gust 双驱动）
   ├─ image_crc.py      升级镜像 E2 校验和验算 / --fix 重算（w2 字段）
@@ -56,9 +61,23 @@ HANDOVER.md            完整交接手册（新接手者必读）
 5. **容量红线**：升级区 LZ 流上限 38884B，原厂已用 38838B——余量 46B，装不下任何 vendor case + DSP，故转向源码重建。
 6. **厂商端口表（对账①②）**：USB FLAG=1E/1F/1G、MCLK_IN=1M、BCLK/DSD_CLK=1P、LRCLK/DSD_DAC1=1N、数据=1O、MCLK_COUNT=16B（CRT 24-init 表 + 反编译同型匹配双证据）；rev-C 据此逐口对齐并内置 60s 看门狗自救，四重验证全过（见 `firmware-rev-c/`）。
 
+## 功能移植路线图（P4 / rev-D / rev-E）
+
+参考 J.C Acoustics 全产品线（UDP-2iii/3iii、UDP-5/6P、UDP-ZERO）的功能谱，对照本机硬件底子（tile1 即 vendor SPDIF RX、4F DAC 控制线、0x40dac DSP 挂点、0xE0 通道）判定的移植矩阵——完整版（F1~F11、证据等级、前置实验清单）见 [`notes/feature-porting-roadmap.md`](notes/feature-porting-roadmap.md)：
+
+| 功能 | 判定 | 归入 |
+|---|---|---|
+| 同轴/光纤输入集成 + 输入源软件切换 | 高可行 · 工程量最大 | rev-E |
+| 滤波器命令化（含 3iii 冷暖音色 A/B） | 高可行 · 等 4F bit2 实机定论 | rev-D |
+| 低频增强 / PEQ（最小切入点 = 单段 bass shelf） | 中高可行 | rev-E |
+| PCM 768k / DSD512 | 需实机实验 | rev-D |
+| 一机四用（数字域输出模式） | 中高可行 | rev-D/E |
+| **电脑控台机 M-UI**（PC/手机当遥控，全系都没有的反超点） | **架构已实证**（0xE0） | P4 里程碑 |
+| 高低增益（模拟域）/ 红外遥控 / 蓝牙 | 不搬（硬件缺口，数字域替代可选） | — |
+
 ## English summary
 
-Reverse-engineering study of the J.C Acoustics UDP-3ii USB-DAC/headphone amp (XMOS XU216-512 dual-tile), plus a rebuild of the firmware from the open-source `lib_xua` stack. Milestones: DFU channel unlock, LZ container decode, E2 CRC algorithm recovered from `libstage2loader`, full audio-path identification (I2S master loop, DoP/DSD modes), and a green cross-compile environment (XTC 15.3.0 on a build server, 5 build configs). The **rev-C** firmware aligns every port with the vendor map and adds a 60-second boot watchdog (self-rescue back to the factory image); it passed four-fold verification (xsim behavioral, Ghidra static, bit-exact build reproduction). **For research and personal study only — no vendor binaries are redistributed here.**
+Reverse-engineering study of the J.C Acoustics UDP-3ii USB-DAC/headphone amp (XMOS XU216-512 dual-tile), plus a rebuild of the firmware from the open-source `lib_xua` stack. Milestones: DFU channel unlock, LZ container decode, E2 CRC algorithm recovered from `libstage2loader`, full audio-path identification (I2S master loop, DoP/DSD modes), and a green cross-compile environment (XTC 15.3.0 on a build server, 5 build configs). The **rev-C** firmware aligns every port with the vendor map and adds a 60-second boot watchdog (self-rescue back to the factory image); it passed four-fold verification (xsim behavioral, Ghidra static, bit-exact build reproduction). A feature-porting roadmap surveyed against the vendor's full product line — including the M-UI milestone (PC/phone control of the DAC, transport already proven via the 0xE0 vendor channel) — is in [`notes/feature-porting-roadmap.md`](notes/feature-porting-roadmap.md). **For research and personal study only — no vendor binaries are redistributed here.**
 
 ## License / 声明
 
