@@ -246,7 +246,8 @@ P1 验机（枚举+出声）→ dump 复核 → [用户决策点：上/不上自
 P2 L1 canary → L2 监视刷 rev-C → 判读
    ├─ SUCCESS → P3 bring-up：1kHz 正弦、示波器、逐档采样率/DSD、usbview 存档
    └─ WATCHDOG → 复核端口表（§4 已是厂商铁证，出错概率集中在构建配置层）→ rev-D
-P4 功能开发（严格顺序，每步独立验证）：描述符身份 → EP0 vendor → DSP（0x40dac 挂点）→ 面板 RPC
+P4 功能开发（严格顺序，每步独立验证）：描述符身份(✓rev-C′) → EP0 vendor(✓rev-C‴ 0xE0) → DAC 域命令族(滤波/音量) → DSP(0x40dac 挂点) → 面板 RPC → 输入源切换(SPDIF RX)
+P4 里程碑 M-UI（电脑控台机）与功能移植全景（参考 JC 产品线）见 notes/feature-porting-roadmap.md
 ```
 
 **每步动手前问：最坏是不是砖？** 是 → 确认 L5 兜底在手；否 → 直接做。
@@ -287,6 +288,7 @@ P4 功能开发（严格顺序，每步独立验证）：描述符身份 → EP0
 7. **4F 家族选择位（已修，rev-C″，2027-01-02）**：vendor 在采样率/模式钩子（0x40aa4 = lib_xua `AudioHwConfig()` 的对应物）里翻 PORT_4F：bit0=44.1 族 / bit1=48 族 / bit3=DSD。rev-C″ 已加 XN `PORT_4F_CTRL` + `hwctrl.xc` 覆写 AudioHwConfig 复刻（`firmware-rev-c/hwctrl.xc`）→ `udp3ii_revc3_dfu.bin`（w2=8462ee4c）。详见 notes 阶段 XI 续 / XII。
 8. **P4 前置（EP0 vendor 注入图谱，notes 阶段 XIII）**：lib_xua 自带 `VendorRequests()` weak 钩子（xua_endpoint0.c:916，默认 STALL）+ `VENDOR_REQUESTS_PARAMS` + 官方样例 `tests/.../test_dfu/src/vendorrequests.c`——P4 只需覆写该钩子，无需改厂商 blob；rev-C″ 未覆写（行为=默认 STALL）。
 9. **调试腿（rev-C‴，2027-01-02）**：① UART TX 115200 8N1 @ PORT_UART_TX (XS1_PORT_1D, pin X0D11, 无别名, vendor 未用)，`dbg.xc` DebugLoggerTask 每 200ms 轮询、状态变化打一行 `SR= D= HW= F= H= W=`；② USB vendor request **0xE0**（bmRequestType 0xC0 D2H vendor device）返回 32B 状态块（magic 'RC3D'、samfreq、dsdmode、hwcount、reg4f、hostconfigured、wdticks），其余仍 STALL；dbg.c 覆写 VendorRequests；③ watchdog 每 tick 写 g_dbg_wdticks；④ 主机工具 `scripts/dbg_status.py`。
+10. **功能移植路线图（2027-01-02 新增，参考 JC 产品线）**：详见 `notes/feature-porting-roadmap.md`。要点：同轴/光纤输入集成（vendor tile1 本就是 SPDIF RX，lib_xua 原生支持——高可行/大工程，rev-E）；DAC 滤波器命令化（4F bit2 疑似滤波档，待实机定论，rev-D）；PEQ/三档音色（tile1 资源余量大、tile0 流区 ~7KB 约束段数，rev-E）；768k/DSD512（rev-D 实验项，XS2 USB 路径存疑）；一机四用（FU 软音量+输出策略）；**电脑控台机正式立项为 P4 里程碑 M-UI**（手机/电脑当遥控，替代本机无遥控痛点）；不移植：红外遥控（无 IR 硬件）、蓝牙（无模块证据）。实机验收日顺带 4 项前置实验（roadmap §五）。
 
 ---
 
