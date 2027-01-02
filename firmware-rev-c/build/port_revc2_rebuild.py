@@ -3,9 +3,13 @@
 → 对比最终 DFU bin 的 SHA256，判定产线构建是否可复现。"""
 import base64, struct, sys, os, hashlib, subprocess, importlib.util, types
 sys.stdout.reconfigure(encoding="utf-8")
-T = r"C:\Users\Hanaue\.local\share\TeleAgent\TeleAgent的工作空间\.temp"
-PRJ = r"C:\Users\Hanaue\.local\share\TeleAgent\TeleAgent的工作空间\UDP-3ii_DFU只读探测"
-DUMP = PRJ + r"\dump"
+_WS = os.environ.get("UDP3II_WORKSPACE", "")
+if not _WS:
+    sys.stderr.write("请设置环境变量 UDP3II_WORKSPACE=<工作空间根目录>（含 .temp 与 UDP-3ii_DFU只读探测）\n")
+    sys.exit(2)
+T = os.path.join(_WS, ".temp")
+PRJ = os.path.join(_WS, "UDP-3ii_DFU只读探测")
+DUMP = os.path.join(PRJ, "dump")
 HOST = os.environ.get("UDP3II_SERVER", "ubuntu@SERVER_IP")
 BR = bytes(int(format(i, "08b")[::-1], 2) for i in range(256))
 

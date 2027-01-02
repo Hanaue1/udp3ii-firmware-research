@@ -3,6 +3,7 @@
 > 背景：用户要求从硬件角度，参考 J.C Acoustics 其他台机（UDP-2iii / UDP-3iii / UDP-5 / UDP-6P / UDP-ZERO）判断功能移植到 UDP-3ii 的可能性，并入规划。
 > 证据来源：jc-audio.net 官网（2026-12 快照）、耳机大家坛 UDP-3ii 评测帖（tid 2333508/2334024/2333477）、本仓库逆向事实（HANDOVER §2/§4/§12）。
 > 等级说明：★=已有静态证据；☆=推断，待实机/深挖验证。
+> **补充（2027-01-02 审核 P1-4）**：★=静态证据（反编译/文档/实读），**不等于实测**；性能类数字（DSP 周期预算、线程/内存余量）均为**静态估算**，未经真实调度与最坏情况测量——实时性须实机 192 kHz 播放 + underrun/CPU 余量观测验收（验收方法见 HANDOVER §10 P3 bring-up）。
 
 ## 一、UDP-3ii 本机功能基线（已有，不属移植）
 
@@ -25,7 +26,7 @@
 |---|---|---|---|---|
 | F1 | 同轴/光纤输入集成 + 输入源软件切换 | ★vendor tile1（app2）本就是 SPDIF RX 线程（0x40126 初始化 tile1 1P/1N）+ RPC 卫星；★lib_xua 有 XUA_SPDIF_RX_EN（当前 0，lib_spdif；PORT_SPDIF_IN 须在 XUD tile=0；需 CS2100 同步——lib_sw_pll 仅 xcore.ai；XMOS SPDIF RX 上限 192k）→ 与 vendor 的 tile1 拓扑不同 | **高可行，工程量最大**：tile1 自建 RX 线程（vendor 同款）+ channel 到 tile0，或改 main 绑定；音频路由 + 输入选择状态机 | rev-E / P4 终点 |
 | F2 | DAC 滤波器切换命令化（含 UDP-3iii「音色 A 偏暖 / B 偏冷」） | ★阶段 XV-A：ES9038Q2M/PRO datasheet 已证**无硬件模式引脚**，配置全走 I2C 寄存器（FIR 7 组预设亦寄存器选）→ **4F 不是 DAC 硬件模式线**（属板级：时钟族选择 + DSD 指示；bit2 未用）；★vendor 固件无 I2C 消费者（F12）→ 原厂旋钮切滤波的执行者应是**面板 MCU** | **中（路径改道）**：不能靠 4F；要么走面板 RPC 令 MCU 切（阶段 XVI 已定位 tile0 对端：app1 0x41ae0 的 opcode 1=写/3=读/0=读），要么自建 I2C 位敲（需先定位 DAC I2C 线） | rev-D 重排 → 依赖面板 RPC |
-| F3 | PEQ 参量均衡（对齐 UDP-ZERO 32 段） | ★0x40dac 音频主循环挂点已定位；★tile1 空闲资源大（b2 流区 78328 仅用 1850，8 核大多空闲）；★tile0 流区余量（38884 用 31811，≈7KB）；★阶段 XV-B 实测：biquad 级联桩仅 +320B 原始 / +247B b1（余量→6826B）→ 代码空间不紧 | **中可行**：代码便宜，约束在 MIPS/RAM（state/缓冲）→ 先单段 bass shelf（=UDP-3iii「低频增强」OFF/ON），再 8 段级（阶段 XVI 资源账：8 段 tile0 单线程 OK；32 段需 tile1） | rev-E / P4-DSP（风险册 F9 已有分步预案：先零延迟 word 运算后 PEQ） |
+| F3 | PEQ 参量均衡（对齐 UDP-ZERO 32 段） | ★0x40dac 音频主循环挂点已定位；★tile1 空闲资源大（b2 流区 78328 仅用 1850，8 核大多空闲）；★tile0 流区余量（38884 用 31811，≈7KB）；★阶段 XV-B 实测：biquad 级联桩仅 +320B 原始 / +247B b1（余量→6826B）→ 代码空间不紧；☆周期预算为静态估算（未测最坏调度） | **中可行**：代码便宜，约束在 MIPS/RAM（state/缓冲）→ 先单段 bass shelf（=UDP-3iii「低频增强」OFF/ON），再 8 段级（阶段 XVI 资源账：8 段 tile0 单线程 OK；32 段需 tile1）；**实时性待实测** | rev-E / P4-DSP（风险册 F9 已有分步预案：先零延迟 word 运算后 PEQ） |
 | F4 | 三档音色 preset | F3 的子集（预置 3 组滤波参数） | 随 F3 | rev-E |
 | F5 | PCM 768k / DSD512 | ★parity 已知差异（vendor MAX_FREQ ≈768k vs rev-C 192k）；★ES9038 支持 768k；★阶段 XV-F：lib_xua 文档支持率上限 384k（源码无 768k 引用）→ 768k 需源码级补丁；☆XS2 USB 路径能力存疑；☆双晶振未实机验证 | **中可行/需实验（优先级降）**：先实机验证原厂真跑 768k（1M 示波器 + 768k 文件播放） | rev-D 实验项 |
 | F6 | 一机四用（纯 DAC / 解码前级模式切换） | ★RCA/XLR 前级输出硬件在；★Feature Unit 软件音量路径存在（rev-C′ 为 parity 关闭，rev-D 可开）；★官网确认 3iii 三档输出模式（Pure DAC/DAC-Amp/两者）为继电器域 | **中高可行**（数字域 mute/音量策略）；输出路径模拟切换大概率走面板 MCU 继电器，固件只控数字域 | rev-D（FU 决策）/ rev-E |

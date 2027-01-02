@@ -2,7 +2,11 @@
 """rev-C 移植第一步：服务器 xobjdump 拆分 → 本地"""
 import base64, os, subprocess, sys
 sys.stdout.reconfigure(encoding="utf-8")
-T = r"C:\Users\Hanaue\.local\share\TeleAgent\TeleAgent的工作空间\.temp"
+_WS = os.environ.get("UDP3II_WORKSPACE", "")
+if not _WS:
+    sys.stderr.write("请设置环境变量 UDP3II_WORKSPACE=<工作空间根目录>（含 .temp 与 UDP-3ii_DFU只读探测）\n")
+    sys.exit(2)
+T = os.path.join(_WS, ".temp")
 HOST = os.environ.get("UDP3II_SERVER", "ubuntu@SERVER_IP")
 
 PIPE = """#!/bin/bash

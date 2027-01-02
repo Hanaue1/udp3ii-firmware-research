@@ -31,8 +31,9 @@ python scripts\dfu_flash.py UDP-3ii_DFU只读探测\dump\udp3ii_fw_patchtest_crc
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\flash_and_watch.ps1 -Image .temp\udp3ii_revc4_dfu.bin
 ```
-判读：SUCCESS（≤5s 枚举保持）/ WATCHDOG?（t≈60–75s 消失或回原厂）/ CYCLING（~60s 周期）/ UNCLEAR。
-- 日志自动落盘 `flash_watch_*.log`；L2.5 回读对账默认开启（`-NoVerifyDump` 可关）。
+判读：SUCCESS（≤5s 枚举保持）/ FACTORY（落回 Gustard）/ WATCHDOG?（t≈60–75s 消失且无新设备）/ CYCLING（目标设备 ~60s 周期复位）/ UNCLEAR / FAILED。
+- 脚本在 **2027-01-02 审核整改后**：watcher 先起、覆盖刷写前/中/后；目标设备 InstanceId 绑定；**退出码**：0=SUCCESS/FACTORY，2=dfu_flash 失败，3=需人工确认（CYCLING/WATCHDOG?/UNCLEAR），1=参数/哈希闸门拒绝；`-SelfTest` 离线自测判读逻辑（不碰设备）。
+- 日志自动落盘 `flash_watch_*.log`；L2.5 回读对账默认开启（`-NoVerifyDump` 可关）；回读失败时 dfu_flash 返回 **3**（结果未确认）。
 
 ## 4. SUCCESS 之后（P3 bring-up）
 
@@ -54,10 +55,10 @@ python scripts\dbg_status.py --write 0x1234
 ## 6. 回滚通道
 
 ```powershell
-python scripts\dfu_flash.py --revert-factory --yes    # 原厂固件活着时
+python scripts\dfu_flash.py --revert-factory --execute --yes    # 原厂固件活着时（缺 --execute 会被拒）
 ```
 - 深砖（CYCLING 不敛）：L6 CH341A + SOIC8 夹（需预先采购）离线救。
 
 ## 7. 刷写日纪律
 
-台式机/交流电、系统不睡眠、设备直插主机口、刷写期间不动 USB；一次失败即停看日志，**不连续重试**。
+台式机/交流电、系统不睡眠、设备直插主机口、刷写期间不动 USB；**一次失败即停看日志，不连续重试**——dfu_flash.py 已改为**默认不自动恢复**（需显式 `--auto-recover` 才刷回原厂 dump）；回读失败返回 3 = 结果未确认，需人工判读。

@@ -1,6 +1,7 @@
 # 看门狗（rev-C）验证报告
 
 > 日期：2027-01-02 · 对象：`firmware-rev-c/watchdog.{c,xc}`（60s 开机看护 + 自救援）
+> **⚠ 版本适用性（2027-01-02 审核 P1-1 注）**：本报告 T1–T5 针对**旧 rev-C**（T5 哈希 `9AAE8A1E…`，w2 86ec4b09；watchdog.xc md5 ccf9199d）。当前 canonical 是 **rev-C‴**（DDF698FF…，watchdog.xc md5 60aebd2c）——对 rev-C‴ 哪些可继承（T2 逻辑级）、哪些待重跑（T1/T3/T4/T5）见 [`notes/verification-matrix.md`](verification-matrix.md)。
 > 结论：**四重证据链全部通过**（含第五项复现性终裁）。不可仿真项（真实 flash 擦除、真实 USB 枚举）留待实机 L1/L2（`HANDOVER.md` §7 刷写保险层）。
 
 ## 验证矩阵
@@ -89,7 +90,7 @@ void WatchdogTask(void) {
 void UserHostActive(int active) { if (active) *(dp + 0x3614) = 1; }
 ```
 
-## T5 复现性终裁
+## T5 复现性终裁（⚠ 针对旧 rev-C，见文首版本注）
 
 watchdog.xc 恢复产线版（md5 `ccf9199d…`）→ 全量重建（2535088B，rc=0）→ 同一移植流水线（`firmware-rev-c/build/port_revc2_rebuild.py`）→ `udp3ii_revc_dfu_rebuild.bin`：
 

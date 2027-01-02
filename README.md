@@ -29,6 +29,7 @@
 | XVI | 等待期离线研究 6 项：tile0 侧 RPC 调用者定位、CRT 表无余槽、DSP 资源账、PEQ 定点原型（SNR 126.5/118.7 dB）、dbg_status 0xE1 写命令、工厂区对比（无 dump 关闭） | ✅ |
 | XVII | 剩余 5 项：tile1 服务 = UAC 时钟控制面代理（entity 0x28/0x29）、SPDIF RX 线程 0x41208 + 三档数据通路、F1 施工图、768k 补丁点清单、INF 无 bcdDevice（驱动无风险）+ 验收日速查 | ✅ |
 | XVIII | 降险研究：引导段反编译（无镜像级 fallback）+ flash 扫描机制确认 → **看门狗自愈终点 = 工厂区 Gustard 闭环**；v2 擦头设计排 rev-D | ✅ |
+| 审核 | 外部审核（GPT6LUNA）记录与逐项核实：9 项发现 → 7 成立 / 2 部分成立 / 0 不成立 → **需要整改**；已按用户选定 **A+B 整改**（文档级 + 主机脚本级，固件/canonical 未动）：风险登记 v2、版本×验证矩阵、证据标签、watcher 重写 + `-SelfTest`、dfu_flash 默认不自动恢复/回读失败码 3/`--paths` 自检 → [`notes/audit-review-20270102.md`](notes/audit-review-20270102.md) | ✅ A+B 完成 · C 排 rev-D |
 | 📋 | 功能移植路线图（参考 JC 产品线；**电脑控台机 M-UI 里程碑立项**） | 规划中 |
 
 详细过程（全部七阶段、含坑清单）见 [`notes/`](notes/)。
@@ -79,9 +80,21 @@ HANDOVER.md            完整交接手册（新接手者必读）
 | **电脑控台机 M-UI**（PC/手机当遥控，全系都没有的反超点） | **架构已实证**（0xE0） | P4 里程碑 |
 | 高低增益（模拟域）/ 红外遥控 / 蓝牙 | 不搬（硬件缺口，数字域替代可选） | — |
 
+## 风险与安全边界（首刷 rev-C‴）
+
+完整场景登记与验收日判读对照表见 [`notes/risk-register.md`](notes/risk-register.md)（**v2 · 2027-01-02 审核修订**：撤回 v1 的精确概率与 90% 区间——历史样本仅 1 次、无法校准；改为定性登记）。核心边界——**失败是否可恢复（不砖）与是否送修（砖）分开看**：
+
+| 类别 | 场景 | 失败后的出口 |
+|---|---|---|
+| **可恢复（不砖）** | S 完全成功 / S′ 枚举成功有缺陷 / A 主机不配置 / B DFU 刷写失败 | S′ 活着可诊断（0xE0 + UART）→ rev-D 修；A / B 走 60s 看门狗自愈 → 擦升级区 → boot loader 扇区扫描 → 工厂区 Gustard 启动重刷（该回退 2026-12-31 实机实证过一次） |
+| **不可恢复（砖 → 送修）** | C1 应用中期死亡（configured 之后）/ C2 CRT 极早期死亡 / D 硬件级故障 | 无软件出口；C1 无自动出口（看门狗在 configured 后已 `return`，见 `watchdog.xc:53-54` 与 HANDOVER §8.1「单向解除，之后永不干预」）；C2 已被 xsim 指令级仿真 + 端口逐口对齐 + 引导段逐字节一致压缩；用户已接受（2027-01-02 决策：不购 CH341A/XTAG） |
+
+**已知缺陷（审核 P0-2b/c，未修，排 rev-D）**：`flash_init()` 失败时擦除直接返回、随后仍会复位（`watchdog.xc:24-25 → :58`）；擦除轮询结束后未检查终态（`:28-29`）。
+**风险随刷写次数变化（定性）**：首刷是唯一涉及引导/CRT 的刷写；之后增量刷写不改 CRT/引导，残余风险主要来自硬件级（D）与极端偶发。
+
 ## English summary
 
-Reverse-engineering study of the J.C Acoustics UDP-3ii USB-DAC/headphone amp (XMOS XU216-512 dual-tile), plus a rebuild of the firmware from the open-source `lib_xua` stack. Milestones: DFU channel unlock, LZ container decode, E2 CRC algorithm recovered from `libstage2loader`, full audio-path identification (I2S master loop, DoP/DSD modes), and a green cross-compile environment (XTC 15.3.0 on a build server, 5 build configs). The **rev-C** firmware aligns every port with the vendor map and adds a 60-second boot watchdog (self-rescue back to the factory image); it passed four-fold verification (xsim behavioral, Ghidra static, bit-exact build reproduction). A feature-porting roadmap surveyed against the vendor's full product line — including the M-UI milestone (PC/phone control of the DAC, transport already proven via the 0xE0 vendor channel) — is in [`notes/feature-porting-roadmap.md`](notes/feature-porting-roadmap.md). **For research and personal study only — no vendor binaries are redistributed here.**
+Reverse-engineering study of the J.C Acoustics UDP-3ii USB-DAC/headphone amp (XMOS XU216-512 dual-tile), plus a rebuild of the firmware from the open-source `lib_xua` stack. Milestones: DFU channel unlock, LZ container decode, E2 CRC algorithm recovered from `libstage2loader`, full audio-path identification (I2S master loop, DoP/DSD modes), and a green cross-compile environment (XTC 15.3.0 on a build server, 5 build configs). The **rev-C** firmware aligns every port with the vendor map and adds a 60-second boot watchdog (self-rescue back to the factory image); it passed four-fold verification (xsim behavioral, Ghidra static, bit-exact build reproduction). A feature-porting roadmap surveyed against the vendor's full product line — including the M-UI milestone (PC/phone control of the DAC, transport already proven via the 0xE0 vendor channel) — is in [`notes/feature-porting-roadmap.md`](notes/feature-porting-roadmap.md). A pre-flash risk register (qualitative scenario register — recoverable vs RMA-level failures, known defects, unknowns, acceptance-day triage; replaced the earlier uncalibrated probability estimates after external audit) is in [`notes/risk-register.md`](notes/risk-register.md). **For research and personal study only — no vendor binaries are redistributed here.**
 
 ## License / 声明
 

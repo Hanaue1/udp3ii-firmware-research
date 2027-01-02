@@ -2,9 +2,13 @@
 """rev-C 移植第二步：双流压缩塞容器 + w2 + DFU 镜像 + 自检（复用 port8 骨架，换 rev-C 输入与输出名）"""
 import struct, sys, os, hashlib, importlib.util, types
 sys.stdout.reconfigure(encoding="utf-8")
-T = r"C:\Users\Hanaue\.local\share\TeleAgent\TeleAgent的工作空间\.temp"
-PRJ = r"C:\Users\Hanaue\.local\share\TeleAgent\TeleAgent的工作空间\UDP-3ii_DFU只读探测"
-DUMP = PRJ + r"\dump"
+_WS = os.environ.get("UDP3II_WORKSPACE", "")
+if not _WS:
+    sys.stderr.write("请设置环境变量 UDP3II_WORKSPACE=<工作空间根目录>（含 .temp 与 UDP-3ii_DFU只读探测）\n")
+    sys.exit(2)
+T = os.path.join(_WS, ".temp")
+PRJ = os.path.join(_WS, "UDP-3ii_DFU只读探测")
+DUMP = os.path.join(PRJ, "dump")
 BR = bytes(int(format(i, "08b")[::-1], 2) for i in range(256))
 
 def extract(path):

@@ -1,18 +1,32 @@
 # -*- coding: utf-8 -*-
 """
-UDP-3ii 固件刷写（DFU Download）—— 带自动恢复的安全刷写工具
+UDP-3ii 固件刷写（DFU Download）—— 安全刷写工具（2027-01-02 外部审核整改版）
 
 用法：
   python dfu_flash.py <image.bin>                     # dry-run：只解析/自检镜像，完全不动设备
   python dfu_flash.py <image.bin> --execute --yes     # 真正刷写（--yes 跳过交互确认）
-  python dfu_flash.py <image.bin> --execute --yes --verify-dump   # 刷完后再回读校验哈希
-  python dfu_flash.py --revert-factory --yes          # 恢复出厂镜像（擦除升级镜像，单独的兜底手段）
+  python dfu_flash.py <image.bin> --execute --yes --verify-dump   # 刷完后再回读校验哈希（回读失败 → 退出码 3）
+  python dfu_flash.py --revert-factory --execute --yes # 恢复出厂镜像（擦除升级镜像；缺 --execute 会被拒）
+  python dfu_flash.py --paths                          # 只读自检：打印解析到的路径 / 依赖
 
-安全设计：
+环境变量：
+  UDP3II_DUMP   dump 目录（含 udp3ii_fw_upload_20261231_212250.bin）；不设时按相对目录自动查找
+  UDP3II_API    jc | gust（选 DLL 家族）；UDP3II_API_DLL  直接指定 DLL 路径
+
+安全设计（2027-01-02 审核整改后）：
   * 不带 --execute 时只做本地解析，不加载 DLL、不碰设备
   * --execute 前强制镜像自检：IMAGETAG_13 头 + size 字段 + 总长 119808
-  * 默认失败自动恢复：把原始 dump（2026-12-31 回读）重新刷回（--no-recover 关闭）
+  * **失败默认不自动恢复**（与刷写纪律「一次失败即停」一致）；确需刷回原厂 dump 时显式加 --auto-recover
+    （加 --auto-recover 后最多尝试 2 次，见 main；--no-recover 可再显式关掉）
+  * --verify-dump：回读一致 → 0；回读不一致 → 1；回读失败（无法进行）→ 3（结果未确认）
   * 刷写流程完全镜像已验证的 Upload 流程（Thesycon 高层 API 托管整个 DFU 状态机）
+
+退出码：
+  0 成功（刷写 + 若启用回读一致）
+  1 刷写失败 / 设备未在 45s 内回 APP / 回读不一致
+  2 参数被拒 / 自检失败 / 找不到 dump
+  3 回读失败（写已返回成功但结果未确认）
+
 
 API 签名（Ghidra 反编译 JCAUDIOUsbAudioapi_x64.dll 确认，2026-12-31）：
   TUSBAUDIO_LoadFirmwareImageFromBuffer(buf, size)
@@ -30,9 +44,45 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DUMP = os.path.join(HERE, "dump")
-ORIG_DUMP = os.path.join(DUMP, "udp3ii_fw_upload_20261231_212250.bin")
-BASELINE_DIR = os.path.join(HERE, "baseline")
+ORIG_NAME = "udp3ii_fw_upload_20261231_212250.bin"
+
+
+def _dir_candidates(name, use_env=False):
+    """按优先级列出可能的目录：$UDP3II_DUMP（仅 dump）→ 脚本同目录 → 交接包 early_dfu_probe/ → 向上 5 层"""
+    env = os.environ.get("UDP3II_DUMP") if use_env else None
+    out = []
+    if env:
+        out.append(env)
+    out.append(os.path.join(HERE, name))
+    out.append(os.path.join(HERE, "..", name))
+    out.append(os.path.join(HERE, "..", "..", name))
+    out.append(os.path.join(HERE, "..", "..", "early_dfu_probe", name))
+    out.append(os.path.join(HERE, "..", "early_dfu_probe", name))
+    cur = HERE
+    for _ in range(6):
+        out.append(os.path.join(cur, "early_dfu_probe", name))
+        out.append(os.path.join(cur, "UDP-3ii_DFU只读探测", name))
+        cur = os.path.dirname(cur)
+    return out
+
+
+def _find_dump_dir():
+    for c in _dir_candidates("dump", use_env=True):
+        if os.path.isfile(os.path.join(c, ORIG_NAME)):
+            return os.path.normpath(c)
+    return None
+
+
+def _find_baseline_dir():
+    for c in _dir_candidates("baseline"):
+        if os.path.isdir(c):
+            return os.path.normpath(c)
+    return None
+
+
+DUMP = _find_dump_dir()
+ORIG_DUMP = os.path.join(DUMP, ORIG_NAME) if DUMP else None
+BASELINE_DIR = _find_baseline_dir() or os.path.join(HERE, "baseline")
 TCPAN = "C:\\Program Files\\{vendor}\\USB Audio Device Driver\\x64\\{fn}_x64.dll"
 VENDORS = {
     "jc": ("JC AUDIO", "JCAUDIOUsbAudioapi"),     # VID 152A:88E2
@@ -242,14 +292,30 @@ def wait_device(api, timeout=30):
 
 # ---------- 主流程 ----------
 
+def show_paths():
+    """--paths：只读自检（不加载 DLL、不碰设备）"""
+    print("dfu_flash.py :", HERE)
+    print("python       :", sys.version.split()[0])
+    print("dump dir     :", DUMP or "NOT FOUND")
+    print("orig dump    :", ORIG_DUMP or "NOT FOUND", "(存在)" if (ORIG_DUMP and os.path.isfile(ORIG_DUMP)) else "(缺失)")
+    print("baseline dir :", BASELINE_DIR if os.path.isdir(BASELINE_DIR) else (BASELINE_DIR + " (缺失)"))
+    print("API DLL      :", API_DLL, "(存在)" if os.path.exists(API_DLL) else "(缺失)")
+    print("提示：dump 找不到时设 UDP3II_DUMP=<含 %s 的目录>；交接包里它在 early_dfu_probe/dump/。" % ORIG_NAME)
+    return 0 if DUMP else 2
+
+
 def main():
     args = sys.argv[1:]
     execute = "--execute" in args
     yes = "--yes" in args
     verify_dump = "--verify-dump" in args
     no_recover = "--no-recover" in args
+    auto_recover = "--auto-recover" in args
     revert = "--revert-factory" in args
     paths = [a for a in args if not a.startswith("--")]
+
+    if "--paths" in args:
+        return show_paths()
 
     if revert:
         if not (execute and yes):
@@ -266,6 +332,10 @@ def main():
     img_path = paths[0]
     img = open(img_path, "rb").read()
     dec = decode_check(img)
+    if not ORIG_DUMP or not os.path.isfile(ORIG_DUMP):
+        print("!! 找不到原厂镜像 dump（%s）。" % ORIG_NAME)
+        print("   请设环境变量 UDP3II_DUMP=<含该文件的目录>；交接包内它在 early_dfu_probe/dump/（可运行 --paths 自检）。")
+        return 2
     orig = open(ORIG_DUMP, "rb").read()
     orig_dec = decode_check(orig)
     n, prefix, ok_boot, ok_block2 = diff_report(dec, orig_dec)
@@ -315,8 +385,8 @@ def main():
     ok = do_download(api, img)
     print("下载结果:", "OK" if ok else "FAILED")
 
-    if not ok and not no_recover:
-        print("\n!! 刷写失败，自动恢复：刷回原始 dump ...")
+    if not ok and auto_recover and not no_recover:
+        print("\n!! 刷写失败 → 已显式请求 --auto-recover：尝试刷回原始 dump（最多 2 次）...")
         for attempt in range(1, 3):
             time.sleep(3)
             api.TUSBAUDIO_EnumerateDevices()
@@ -326,6 +396,8 @@ def main():
                 ok = True
                 img = orig
                 break
+    elif not ok:
+        print("\n!! 刷写失败。按刷写纪律：停下看日志分析（默认不自动重试；确需刷回原厂 dump，须显式加 --auto-recover 重新运行）。")
 
     post_hash = wait_device(api, 45)
     print("刷写后配置描述符 sha256:", post_hash)
@@ -341,13 +413,13 @@ def main():
         time.sleep(2)
         rd = do_upload(api)
         if rd is None:
-            print("回读失败（不影响已刷入结果）。")
-        else:
-            same = hashlib.sha256(rd).hexdigest() == hashlib.sha256(img).hexdigest()
-            print("回读 sha256 与目标镜像一致: %s" % same)
-            if not same:
-                print("!! 回读不一致：", hashlib.sha256(rd).hexdigest())
-                return 1
+            print("!! 回读失败：写操作返回成功但回读不可用 → 结果未确认（退出码 3）。")
+            return 3
+        same = hashlib.sha256(rd).hexdigest() == hashlib.sha256(img).hexdigest()
+        print("回读 sha256 与目标镜像一致: %s" % same)
+        if not same:
+            print("!! 回读不一致：", hashlib.sha256(rd).hexdigest())
+            return 1
 
     print("\n完成。" if ok else "\n失败。")
     return 0 if ok else 1
