@@ -280,8 +280,9 @@ P4 功能开发（严格顺序，每步独立验证）：描述符身份 → EP0
 1. 4E/4C 的确切角色（4F 已定=控制 GPIO bank）——出声后用示波器/逻辑分析仪分辨，或反编译 0x47xxx flash 簇。
 2. tile1 的 RPC/面板机器细节（未来接管面板功能时需深挖 app2）。
 3. rev-C 看门狗早死盲区（§8.3）。
-4. **仓库历史中的服务器 IP 泄露**：旧 commit（d3250c4 及之前）的 notes 含 IP；2027-01-02 起当前文件已脱敏（同步至阶段 VIII），但 git 历史仍在。选项：转私有仓库 / `git filter-repo` 重写历史 + force push / 更换服务器 IP。**已随本轮交付上报用户，等用户拍板**。
+4. **仓库历史中的服务器 IP 泄露（已解决）**：旧 commit 的 notes 含 IP；用户拍板选 `git filter-repo` 重写历史 + force push——6 个 commit 全换新 hash，全历史 IP 扫描零残留（2027-01-02）。旧 commit 在 GitHub 缓存中可能短期仍可按 SHA 直链访问（暴露窗口约 1 天、仅 IP+用户名、SSH 为密钥认证）；要彻底清除可联系 GitHub support。
 5. Thesycon 驱动对新 bcdDevice 的行为（描述符身份阶段验证）。
+6. **rev-C′ parity 修复（首刷前必做）**：rev-C 的 DFU 态 PID=0x58E2（`DFU_PID=0xD000+0x88E2` 截断）不匹配 J.C 驱动 INF（仅 152A:88E2）→ DFU 通道（L4/重刷/回读）会失效；另有 BOS/MSOS、Feature Unit、位深/DSD、bcdDevice、字符串等差异，详见 `notes/revc-vendor-parity.md`（2027-01-02 parity 审计）。修法：`xua_conf.h` 里 `DFU_PID → PID_AUDIO_2`、`OUTPUT_VOLUME_CONTROL 0`、BCD_DEVICE 0x0212 + 关 BOS，重建即解决。
 
 ---
 

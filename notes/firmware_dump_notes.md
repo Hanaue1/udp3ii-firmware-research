@@ -516,3 +516,10 @@
 3. **CYCLING 判读 + 双 VID 监视**：监视范围从 VID_152A 扩到 VID_20B1（Gustard 工厂身份）；新增 FACTORY（152A 消失 + 20B1 出现 = 看门狗落工厂区的"确认"证据）与 CYCLING（≥2 次消失≈60s 周期 = 看门狗复位循环，即"擦除失败+USB 死"深砖特征）两种自动判读。
 4. **残余风险全景**（HANDOVER §8.3 同步更新）：rev-C 看门狗与 XUD 同 par 并行调度于独立核，rev-A 型 XUD 死锁不会饿死它；残余仅 crt0 级死机（镜像 CRC 仍有效 → 每次都进坏镜像）与"擦不动 flash + USB 死"组合，两者概率极低，唯一物理级兜底为 L6。
 5. **L6 离线救援**：CH341A 编程器 + SOIC8 测试夹（约 ¥30-60，需开盖）——深砖场景的唯一手段，建议机器寄回前提前采购备着。另：dfu_flash.py 仓库副本与工作区正本 md5 一致（439a0b75…）；.gitignore 增加 flash_watch_*.log（监视日志不入库）。
+
+### 阶段 IX：rev-C ↔ 厂商 USB 描述符 parity 审计（2027-01-02 续3 · 送修等待期固件研究）
+方法：解析厂商 app1 描述符区（0x4ac60/0x4ac78/0x4ada0）+ rev-C canonical ELF 静态描述符（0xa680/0xa698/0xa778）+ lib_xua 源码 + 驱动 INF。完整报告：仓库 notes/revc-vendor-parity.md。
+1. **★ 高危 P1：DFU 态 PID 错**。vendor 的 DFU 态设备描述符保持 PID=0x88E2（与运行时相同，驱动 INF 只匹配 USB\VID_152A&PID_88E2）；rev-C 的 xua_conf.h 把 DFU_PID 定义为 (0xD000+PID_AUDIO_2)=0x158E2 截断后 = **0x58E2**（ELF 0xa778 实证）。后果：rev-C 进入 DFU 模式后 Windows 无驱动绑定 → L4 revert-factory / 重刷 / --verify-dump 回读全部失效（设备停在无驱动 DFU 态，断电才回 rev-C）。修复：xua_conf.h 改 `#define DFU_PID PID_AUDIO_2`。lib_xua 默认本就是 PID_AUDIO_2（"this is probably what we want"），是我们的 xua_conf.h 显式改坏的。
+2. 次要差异清单：P2 BOS/MSOS 被启用（bcdUSB 0x0201 + MSOS 声明 DFU 口 WinUSB；vendor 无，0x0200）→ 建议关（需 patch xua_endpoint0.c 的 _XUA_ENABLE_BOS_DESC 判定）；P3 Feature Unit 10 存在（vendor 无 FU，IT2→OT20 直连；OUTPUT_VOLUME_CONTROL 默认 1）→ 建议 `OUTPUT_VOLUME_CONTROL 0`；P4 位深/DSD altset（vendor alt1 32bit/alt2 24bit/alt3 DSD；rev-C alt1 24bit/alt2 16bit 无 DSD）；P5 最高采样率（vendor wMaxPk 776≈768k；rev-C 200/MAX_FREQ 192000）；P6 bcdDevice（vendor 0x0212；rev-C 0x0920）；P7 字符串（"XMOS" 前缀 + 产品串带 "(rev-A)"）；P8 bNumConfigurations 1 vs 2；P9 DFU bmAttributes 0x0F vs 0x07；P10 iSerialNumber 0 vs 2（空串）。
+3. 一致项（✓）：VID/PID、UAC2 结构、时钟源 41/选择器 40、IT 2/OT 20 编号、异步反馈 EP81(4B,bInt4)、DFU runtime IF2(FE/01/01)、DFU func(250/64/0x0110)、2ch out/0 in、自供电。
+4. 结论：**首刷前做 rev-C′**（xua_conf.h 4 处 + xua_endpoint0.c 1 处 → 重建 → 重跑 port 流水线 → 新 bin → 更新 ARTIFACTS/HANDOVER 的全部 SHA 引用）。修完 P1 后 DFU 救援链与厂商行为一致。
