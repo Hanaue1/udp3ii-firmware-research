@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """rev-C 移植第二步：双流压缩塞容器 + w2 + DFU 镜像 + 自检（复用 port8 骨架，换 rev-C 输入与输出名）"""
-import struct, sys, os, hashlib, importlib.util, types
+import argparse, struct, sys, os, hashlib, importlib.util, types
 sys.stdout.reconfigure(encoding="utf-8")
-_WS = os.environ.get("UDP3II_WORKSPACE", "")
-if not _WS:
-    sys.stderr.write("请设置环境变量 UDP3II_WORKSPACE=<工作空间根目录>（含 .temp 与 UDP-3ii_DFU只读探测）\n")
-    sys.exit(2)
-T = os.path.join(_WS, ".temp")
-PRJ = os.path.join(_WS, "UDP-3ii_DFU只读探测")
-DUMP = os.path.join(PRJ, "dump")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import udp3ii_paths
+T, PRJ, DUMP = udp3ii_paths.resolve()
 BR = bytes(int(format(i, "08b")[::-1], 2) for i in range(256))
+
+ap = argparse.ArgumentParser(description="rev-C 移植第二步：tile ELF → DFU 容器（rev-C‴ 构启用 --out 指定输出名）")
+ap.add_argument("--out", default=os.path.join(T, "udp3ii_revc4_dfu_rebuild.bin"))
+_a = ap.parse_args()
 
 def extract(path):
     d = open(path, "rb").read()
@@ -28,15 +28,15 @@ def extract(path):
         img[v - base:v - base + f] = d[o:o + f]
     return bytes(img)
 
-t0 = extract(T + r"\revc_image_n0c0_2.elf")
-t1 = extract(T + r"\revc_image_n0c1_2.elf")
+t0 = extract(udp3ii_paths.need(os.path.join(T, "revc_image_n0c0_2.elf"), "rev-C‴ tile0 ELF"))
+t1 = extract(udp3ii_paths.need(os.path.join(T, "revc_image_n0c1_2.elf"), "rev-C‴ tile1 ELF"))
 print("tile0 %dB (区上限 65536) | tile1 %dB (上限 114688)" % (len(t0), len(t1)))
 assert len(t0) <= 65536 and len(t1) <= 114688
 
 # 压缩器
-spec = importlib.util.spec_from_file_location("rp", PRJ + r"\repack_firmware.py")
+spec = importlib.util.spec_from_file_location("rp", udp3ii_paths.need(os.path.join(PRJ, "repack_firmware.py"), "repack_firmware.py"))
 rp = importlib.util.module_from_spec(spec); spec.loader.exec_module(rp)          # b1
-src7 = open(T + r"\port7.py", encoding="utf-8").read().split('if True and __')[0]
+src7 = open(udp3ii_paths.need(os.path.join(T, "port7.py"), "port7.py"), encoding="utf-8").read().split('if True and __')[0]
 p7 = types.ModuleType("p7"); exec(src7, p7.__dict__)
 compress_b2, dec_b2 = p7.compress_b2, p7.dec_b2
 
@@ -51,7 +51,7 @@ _dd = dec_b2(c1)
 assert _dd == t1, "b2 回环失败"
 print("b2 回环 OK")
 
-dec = bytearray(open(DUMP + r"\udp3ii_fw_decoded.bin", "rb").read())
+dec = bytearray(open(udp3ii_paths.need(os.path.join(DUMP, "udp3ii_fw_decoded.bin"), "udp3ii_fw_decoded.bin"), "rb").read())
 S1_OFF, S1_LEN = 0x7E2, 0x97E4
 S2_OFF, S2_LEN = 0xA0A0, 0x131F8
 dec[S1_OFF:S1_OFF + S1_LEN] = c0 + b"\x00" * (S1_LEN - len(c0))
@@ -77,9 +77,10 @@ struct.pack_into("<I", dec, 0x08, w2)
 print("w2 = %08x" % w2)
 
 raw = bytes(dec).translate(BR)
-out = T + r"\udp3ii_revc_dfu.bin"
+out = _a.out
+os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
 open(out, "wb").write(raw)
-ven = open(DUMP + r"\udp3ii_fw_upload_20261231_212250.bin", "rb").read()
+ven = open(udp3ii_paths.need(os.path.join(DUMP, "udp3ii_fw_upload_20261231_212250.bin"), "原厂镜像"), "rb").read()
 diff = sum(1 for a, b in zip(raw, ven) if a != b)
 print("DFU image:", out, len(raw), "sha256:", hashlib.sha256(raw).hexdigest()[:16], "…  diff vs vendor:", diff)
 

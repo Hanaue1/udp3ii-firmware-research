@@ -8,6 +8,12 @@ UDP-3ii 固件刷写（DFU Download）—— 安全刷写工具（2027-01-02 外
   python dfu_flash.py <image.bin> --execute --yes --verify-dump   # 刷完后再回读校验哈希（回读失败 → 退出码 3）
   python dfu_flash.py --revert-factory --execute --yes # 恢复出厂镜像（擦除升级镜像；缺 --execute 会被拒）
   python dfu_flash.py --paths                          # 只读自检：打印解析到的路径 / 依赖
+  python dfu_flash.py --list-devices                    # 只读：枚举设备（VID/PID/serial）
+  python dfu_flash.py <img> --execute --yes --target-serial <serial>   # 绑定具体设备（多设备时必须）
+
+设备绑定（审核 r2 P0-1）：
+  * 默认只接受**唯一**一台匹配设备（按 VID 过滤）；零台或多台 → 中止（退出码 2）
+  * --target-serial 按 TUSBAUDIO_GetDeviceProperties 的 serialNumberString 匹配（= 监视器目标的 InstanceId 尾段）
 
 环境变量：
   UDP3II_DUMP   dump 目录（含 udp3ii_fw_upload_20261231_212250.bin）；不设时按相对目录自动查找
@@ -18,14 +24,15 @@ UDP-3ii 固件刷写（DFU Download）—— 安全刷写工具（2027-01-02 外
   * --execute 前强制镜像自检：IMAGETAG_13 头 + size 字段 + 总长 119808
   * **失败默认不自动恢复**（与刷写纪律「一次失败即停」一致）；确需刷回原厂 dump 时显式加 --auto-recover
     （加 --auto-recover 后最多尝试 2 次，见 main；--no-recover 可再显式关掉）
-  * --verify-dump：回读一致 → 0；回读不一致 → 1；回读失败（无法进行）→ 3（结果未确认）
+  * --verify-dump：回读一致 → 0；回读不一致 → 4；回读失败（无法进行）→ 3（结果未确认）
   * 刷写流程完全镜像已验证的 Upload 流程（Thesycon 高层 API 托管整个 DFU 状态机）
 
 退出码：
   0 成功（刷写 + 若启用回读一致）
-  1 刷写失败 / 设备未在 45s 内回 APP / 回读不一致
-  2 参数被拒 / 自检失败 / 找不到 dump
+  1 刷写失败 / 设备未在 45s 内回 APP
+  2 参数被拒 / 自检失败 / 找不到 dump / 设备无法绑定（零台或多台）
   3 回读失败（写已返回成功但结果未确认）
+  4 回读不一致（回读内容与目标镜像不同）
 
 
 API 签名（Ghidra 反编译 JCAUDIOUsbAudioapi_x64.dll 确认，2026-12-31）：
@@ -176,7 +183,89 @@ def load_api():
     api.TUSBAUDIO_GetUsbConfigDescriptor.argtypes = [vp, P(ctypes.c_ubyte), u, P(u)]
     api.TUSBAUDIO_StatusCodeStringA.restype = ctypes.c_char_p
     api.TUSBAUDIO_StatusCodeStringA.argtypes = [u]
+    api.TUSBAUDIO_GetDeviceProperties.restype = u
+    api.TUSBAUDIO_GetDeviceProperties.argtypes = [vp, vp]
     return api
+
+
+# ---------- 设备枚举与绑定（审核 r2 P0-1） ----------
+
+class TUsbAudioDeviceProperties(ctypes.Structure):
+    _fields_ = [
+        ("usbVendorId", ctypes.c_uint),
+        ("usbProductId", ctypes.c_uint),
+        ("usbRevisionId", ctypes.c_uint),
+        ("serialNumberString", ctypes.c_wchar * 200),
+        ("manufacturerString", ctypes.c_wchar * 200),
+        ("productString", ctypes.c_wchar * 200),
+        ("flags", ctypes.c_uint),
+    ]
+
+
+DEVICE_INDEX = None   # 本次操作的目标设备索引（select_device 设定；None → 0）
+
+
+def get_device_props(api, index):
+    """返回 (vid, pid, serial) 或 None"""
+    h = ctypes.c_void_p()
+    st = api.TUSBAUDIO_OpenDeviceByIndex(index, ctypes.byref(h))
+    if st != 0 or not h.value:
+        return None
+    try:
+        p = TUsbAudioDeviceProperties()
+        st2 = api.TUSBAUDIO_GetDeviceProperties(h, ctypes.byref(p))
+        if st2 != 0:
+            return None
+        return (p.usbVendorId, p.usbProductId, p.serialNumberString)
+    finally:
+        api.TUSBAUDIO_CloseDevice(h)
+
+
+def enumerate_devices(api):
+    api.TUSBAUDIO_EnumerateDevices()
+    n = api.TUSBAUDIO_GetDeviceCount()
+    rows = []
+    for i in range(n):
+        rows.append((i, get_device_props(api, i)))
+    return rows
+
+
+def print_devices(rows):
+    for i, p in rows:
+        if p is None:
+            print("  [%d] (无法读取属性)" % i)
+        else:
+            print("  [%d] VID=%04X PID=%04X serial=%r" % (i, p[0], p[1], p[2]))
+
+
+def target_vid():
+    key = (os.environ.get("UDP3II_API") or "jc").lower()
+    return 0x20B1 if key.startswith(("gust", "20b1")) else 0x152A
+
+
+def select_device(api, target_serial):
+    """选定设备索引；成功返回 int，失败返回 None（调用方 return 2）"""
+    rows = enumerate_devices(api)
+    print("设备枚举（TUSBAUDIO_GetDeviceProperties）:")
+    print_devices(rows)
+    if not rows:
+        print("设备数 0 —— 设备不在线，中止。")
+        return None
+    if target_serial:
+        tl = target_serial.lower()
+        m = [(i, p) for i, p in rows if p is not None and p[2] and
+             (p[2].lower() == tl or p[2].lower().endswith(tl) or tl.endswith(p[2].lower()))]
+        if len(m) == 1:
+            return m[0][0]
+        print("!! 按 --target-serial=%r 匹配到 %d 个设备（应恰好 1 个）—— 无法确认目标，中止。" % (target_serial, len(m)))
+        print("   请核对上面的设备表（--list-devices 可只读查看），或用监视器 -TargetInstanceId 指定目标。")
+        return None
+    want = target_vid()
+    m = [(i, p) for i, p in rows if p is not None and p[0] == want]
+    if len(m) == 1:
+        return m[0][0]
+    print("!! 匹配到 %d 个 VID %04X 设备（应恰好 1 个）；请用 --target-serial <serial> 明确指定设备。" % (len(m), want))
+    return None
 
 
 def dfu_status(api):
@@ -193,10 +282,12 @@ def sstr(api, st):
         return ""
 
 
-def config_hash(api):
+def config_hash(api, idx=None):
     """打开设备读配置描述符哈希；返回 (status, sha256 or None)"""
+    if idx is None:
+        idx = DEVICE_INDEX if DEVICE_INDEX is not None else 0
     h = ctypes.c_void_p()
-    st = api.TUSBAUDIO_OpenDeviceByIndex(0, ctypes.byref(h))
+    st = api.TUSBAUDIO_OpenDeviceByIndex(idx, ctypes.byref(h))
     if st != 0 or not h.value:
         return st, None
     try:
@@ -236,7 +327,7 @@ def do_download(api, img):
     print("  LoadFirmwareImageFromBuffer(%d B) -> 0x%08x %s" % (len(img), st, sstr(api, st)))
     if st != 0:
         return False
-    ok, comp = run_dfu(api, api.TUSBAUDIO_StartDfuDownload, 0, 0, 0)
+    ok, comp = run_dfu(api, api.TUSBAUDIO_StartDfuDownload, DEVICE_INDEX or 0, 0, 0)
     api.TUSBAUDIO_UnloadFirmwareImage()
     return ok
 
@@ -245,7 +336,7 @@ def do_upload(api):
     """回读机内升级镜像；返回 bytes 或 None
     注意：GetFirmwareImageSize/GetFirmwareImage 必须在 EndDfuProc 之前调用
     （状态 Finished 后、EndDfuProc 前，图像仍驻留在 API 中）"""
-    st = api.TUSBAUDIO_StartDfuUpload(0, 0, 0)
+    st = api.TUSBAUDIO_StartDfuUpload(DEVICE_INDEX or 0, 0, 0)
     if st != 0:
         return None
     deadline = time.time() + 300
@@ -282,8 +373,9 @@ def wait_device(api, timeout=30):
     deadline = time.time() + timeout
     while time.time() < deadline:
         api.TUSBAUDIO_EnumerateDevices()
-        if api.TUSBAUDIO_GetDeviceCount() > 0:
-            st, h = config_hash(api)
+        n = api.TUSBAUDIO_GetDeviceCount()
+        for i in range(n):
+            st, h = config_hash(api, i)
             if st == 0 and h:
                 return h
         time.sleep(1.0)
@@ -305,24 +397,62 @@ def show_paths():
 
 
 def main():
+    global DEVICE_INDEX
     args = sys.argv[1:]
-    execute = "--execute" in args
-    yes = "--yes" in args
-    verify_dump = "--verify-dump" in args
-    no_recover = "--no-recover" in args
-    auto_recover = "--auto-recover" in args
-    revert = "--revert-factory" in args
-    paths = [a for a in args if not a.startswith("--")]
+    opts = {"execute": False, "yes": False, "verify_dump": False, "no_recover": False,
+            "auto_recover": False, "revert": False, "paths": False, "list_devices": False,
+            "target_serial": None, "positional": []}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--target-serial":
+            if i + 1 < len(args):
+                opts["target_serial"] = args[i + 1]
+                i += 2
+                continue
+            i += 1
+            continue
+        if a == "--execute": opts["execute"] = True
+        elif a == "--yes": opts["yes"] = True
+        elif a == "--verify-dump": opts["verify_dump"] = True
+        elif a == "--no-recover": opts["no_recover"] = True
+        elif a == "--auto-recover": opts["auto_recover"] = True
+        elif a == "--revert-factory": opts["revert"] = True
+        elif a == "--paths": opts["paths"] = True
+        elif a == "--list-devices": opts["list_devices"] = True
+        elif a.startswith("--"):
+            pass
+        else:
+            opts["positional"].append(a)
+        i += 1
 
-    if "--paths" in args:
+    execute = opts["execute"]
+    yes = opts["yes"]
+    verify_dump = opts["verify_dump"]
+    no_recover = opts["no_recover"]
+    auto_recover = opts["auto_recover"]
+    revert = opts["revert"]
+    paths = opts["positional"]
+
+    if opts["paths"]:
         return show_paths()
+
+    if opts["list_devices"]:
+        api = load_api()
+        print("设备枚举（TUSBAUDIO_GetDeviceProperties）:")
+        print_devices(enumerate_devices(api))
+        return 0
 
     if revert:
         if not (execute and yes):
             print("恢复出厂会擦除升级镜像（设备回工厂固件）。需要 --execute --yes。")
             return 2
         api = load_api()
-        ok, _ = run_dfu(api, api.TUSBAUDIO_StartDfuRevertToFactoryImage, 0, 0)
+        idx = select_device(api, opts["target_serial"])
+        if idx is None:
+            return 2
+        DEVICE_INDEX = idx
+        ok, _ = run_dfu(api, api.TUSBAUDIO_StartDfuRevertToFactoryImage, DEVICE_INDEX, 0)
         print("revert factory:", "OK" if ok else "FAILED")
         return 0 if ok else 1
 
@@ -374,11 +504,11 @@ def main():
 
     api = load_api()
     print("API version:", hex(api.TUSBAUDIO_GetApiVersion()))
-    api.TUSBAUDIO_EnumerateDevices()
-    print("设备数:", api.TUSBAUDIO_GetDeviceCount())
-    if api.TUSBAUDIO_GetDeviceCount() == 0:
-        print("设备不在线，中止。")
-        return 1
+    idx = select_device(api, opts["target_serial"])
+    if idx is None:
+        return 2
+    DEVICE_INDEX = idx
+    print("选用设备索引:", DEVICE_INDEX)
     st, pre_hash = config_hash(api)
     print("刷写前配置描述符 sha256:", pre_hash, "(status 0x%08x)" % st)
 
@@ -419,7 +549,7 @@ def main():
         print("回读 sha256 与目标镜像一致: %s" % same)
         if not same:
             print("!! 回读不一致：", hashlib.sha256(rd).hexdigest())
-            return 1
+            return 4
 
     print("\n完成。" if ok else "\n失败。")
     return 0 if ok else 1

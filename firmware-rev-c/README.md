@@ -11,8 +11,8 @@
   LRCLK/DSD_DAC1=1N、I2S 数据/DSD_DAC0=1O、MCLK_COUNT=16B、flash 1B/1C/4E；
 - 新增 **60s 开机看门狗**：USB 若 60s 内未进入 configured 状态 →
   复刻 lib_dfu `action_revert_factory` 擦除升级镜像头扇区（**工厂区永不触碰**）→
-  PLL 复位重启 → 落 Gustard 工厂区，原厂固件自恢复（不变砖）；
-- 三重验证已通过：xsim 行为仿真（独立逻辑 A/B + 全量短窗口）、Ghidra 静态反编译逐句对应、
+  PLL 复位重启 → 落 Gustard 工厂区（设计预期；实机待验证）；
+- 三重验证（☞ 属**旧 rev-C**，见 `notes/verification-matrix.md`；rev-C‴ 待重跑）：xsim 行为仿真（独立逻辑 A/B + 全量短窗口）、Ghidra 静态反编译逐句对应、
   构建复现 SHA256 逐位一致 —— 完整报告见 `notes/watchdog-sim-report.md`。
 
 ## 源文件清单（与服务器产线逐字节一致）

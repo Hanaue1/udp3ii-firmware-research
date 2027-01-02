@@ -31,7 +31,7 @@
 4. **阶段 VI**（01-01）：rev-A 构建刷入 → **USB 彻底静默（砖）**。根因：XUD 端口组布在 tile1，而 TQ128 的 tile1 没有这些引脚资源 → XUD PHY 握手死锁 → D+ 上拉不拉起。rev-B 改 tile0 但被对账②发现整组错位（见 §4），未刷。
 5. **01-02 对账①②**（送修等待期，纯离线）：从原厂镜像 CRT 端口初始化表 + 反编译逐口提取厂商端口安放，**钉死全部关键引脚**，rev-A/rev-B 的两类错误根除。
 6. **01-02 路线 v2 + rev-C**：用户放弃 XTAG（不焊接）→ 设计看门狗自救固件替代"RAM 试运行"保险 → rev-C 构建全绿 + xsim 验证（见 §8）。
-7. **现在**：机器在售后。rev-C 已过四重验证（§8.2）与复现性终裁，产物待命；仓库已同步（阶段 VIII）。
+7. **现在**：机器在售后。**旧 rev-C** 已过四重验证（§8.2）与复现性终裁；当前 canonical **rev-C‴** 的验证归属见 `notes/verification-matrix.md`（T2 逻辑级可继承；T1/T3/T4/T5 待重跑/待复核）。产物待命；仓库已同步。
 
 ---
 
@@ -179,10 +179,10 @@ python <repo>\firmware-rev-c\build\port_revc2_rebuild.py
    `python scripts\dfu_flash.py dump\udp3ii_fw_patchtest_crc.bin --execute --yes`
    → 枚举+出声 = 整条 DFU/容器/boot 链路在修好的机器上仍健康。**失败则停，机器状态与固件无关，找售后**。
 2. **L2 监视刷写**：`scripts\flash_and_watch.ps1 -Image udp3ii_revc4_dfu.bin`（2027-01-02 审核整改 B 后：**watcher 先起、覆盖刷写前/中/后**；目标设备 InstanceId 绑定；监视 VID_152A 与 VID_20B1；判读 SUCCESS / FACTORY / CYCLING / WATCHDOG? / UNCLEAR / FAILED；**退出码传播**（0=SUCCESS/FACTORY，非零=失败或待人工确认）；日志落盘；`-SelfTest` 可离线自测判读逻辑）。
-   - **L2.5 刷后回读对账**（脚本默认开启，`-NoVerifyDump` 关闭）：dfu_flash.py `--verify-dump` 以 DFU Upload 回读机内镜像比对 SHA256。canary（原厂系）必然可用；rev-C 视其 DFU server 响应情况尽力而为；**回读失败返回独立非零退出码 3（结果未确认，不再当作成功）**。
+   - **L2.5 刷后回读对账**（脚本默认开启，`-NoVerifyDump` 关闭）：dfu_flash.py `--verify-dump` 以 DFU Upload 回读机内镜像比对 SHA256。canary（原厂系）曾实机验证可用（回读可用性以实际为准）；rev-C 视其 DFU server 响应情况尽力而为；**回读失败返回独立非零退出码 3（结果未确认，不再当作成功）；回读不一致 → 退出码 4**。
 3. **L3 固件看门狗**（已在 rev-C 内，**仅覆盖开机 60s 窗口**）：60s 无 host configured → 擦升级镜像头扇区 → PLL 复位 → 落工厂区 → 原厂固件复活。configured 后看门狗任务 return（单向解除，永不干预）→ 之后的应用死机不在保护范围（C1 归不可恢复类，见 `notes/risk-register.md`）。见 §8。
 4. **L4 主机侧兜底**：`python scripts\dfu_flash.py --revert-factory --execute --yes`（原厂固件活着时的软恢复通道；**必须带 `--execute`**，否则被拒）。
-5. **L5 终极回滚**：工厂区 Gustard（ROM 级，从未动过）——只要不物理损坏 flash，永远可回。
+5. **L5 终极回滚（条件项，非保证）**：工厂区 Gustard 区从未被本流程擦写；2026-12-31 曾观察到一次坏头→回工厂区启动。实际可回性取决于 boot loader 扇区扫描行为、工厂区完好、擦除/复位生效——均为条件或待验证项（见 §8.3 与 `notes/verification-matrix.md`）。
 6. **L6 离线救援（物理级，建议机器寄回前就备好件）**：CH341A 编程器 + SOIC8 测试夹（约 ¥30-60）——唯一覆盖深砖场景（升级镜像 CRC 有效 + USB 层死 + flash 擦不动，即 CYCLING 判读形态）的手段；需开盖夹 flash 芯片。
 
 **刷写日纪律**：台式机/交流电、系统不睡眠、设备直插主机口、刷写期间不动 USB；**一次失败即停看日志，不连续重试**（dfu_flash.py 已改为**默认不自动恢复**，须显式 `--auto-recover` 才会刷回原厂 dump；`--verify-dump` 回读失败返回 3 = 结果未确认，需人工判读）。
@@ -208,9 +208,9 @@ python <repo>\firmware-rev-c\build\port_revc2_rebuild.py
 - **救援**（60s 无 host）：
   1. `flash_init()` → `flash_erase_sector_async(sector_size)`（= lib_dfu `action_revert_factory` 的逐行复刻：内部 `fl_startImageReplace` **只擦现有升级镜像自身扇区，工厂区永不触碰**）
   2. `read/write_sswitch_reg(6)` PLL 复位（厂商 xuduser 同款复位序列）→ 重启落工厂区
-- **误触发最坏代价**：回原厂固件（不变砖）。与"播放中触发"互斥（播放时必为 configured）。
+- **误触发最坏代价**：按设计回到原厂固件（预期可恢复；实机行为待验证，不做保证）。与"播放中触发"互斥（播放时必为 configured）。
 
-### 8.2 验证记录（2027-01-02，四重证据链，全部通过）
+### 8.2 验证记录（2027-01-02，四重证据链，全部通过）——⚠ 针对**旧 rev-C**（9AAE8A1E…）；rev-C‴ 的验证归属见 `notes/verification-matrix.md`（T1/T3/T4/T5 待重跑）
 完整日志与证据：`notes/watchdog-sim-report.md`
 - **T1 集成（xsim 全量）**：完整 rev-C .xe 指令级仿真，看门狗任务打印 "task started" → par 注入+启动成立；短窗口变体（0.15s 窗口）推进至 tick 序列
 - **T2 逻辑（独立仿真 wd2）**：A 无主机 → tick×3 → RESCUE → erase 轮询完成 → **PLL 写入即刻节点复位**（xsim 将 sswitch reg6 写建模为真实复位：日志 5 轮循环重演，"PLL reset written"打印未及出现）；B 主机早置位 → disarmed → 程序干净退出 rc=0
@@ -300,6 +300,7 @@ P4 里程碑 M-UI（电脑控台机）与功能移植全景（参考 JC 产品�
 15. **首刷 rev-C‴ 风险场景登记（2027-01-02，`notes/risk-register.md`）**：~~v1 主观贝叶斯点估计 + 90% 区间（不砖类合计 97%/砖类 3%、首刷后单次 ≈0.5%）~~ —— **2027-01-02 外部审核后已撤回**（样本 n=1 无法校准、汇总笔误、C1 归类错误）。v2 为定性登记：可恢复类 = S 完全成功 / S′ 枚举有缺陷 / A 主机不配置 / B DFU 失败（出口=看门狗自愈→工厂区 Gustard 重刷，或 0xE0+UART 诊断后 rev-D 修）；不可恢复类 = **C1 应用中期死亡（configured 之后，看门狗已 return）** / C2 CRT 极早死 / D 硬件级（送修，用户已接受）。附验收日现象→场景→动作判读表与敏感性（哪些假设一变结论就变）。
 16. **外部审核（GPT6LUNA）记录与核实（2027-01-02，`notes/audit-review-20270102.md`）**：审核对象=本日交接包；9 项发现（P0×5：风险数字未校准 + 32%/97% 汇总矛盾；看门狗 configured 后退出致 C1 表述不成立 + flash_init 失败仍复位 + 擦除终态未检查；工厂回退表述过强；监视同步阻塞 + VID 过宽 + 退出码不传播；速查 §6 缺 `--execute` + 自动恢复 2 次冲突 + 回读失败仍成功。P1×4：T5 属旧 rev-C 缺版本×验证矩阵；包内路径失效 + 绝对路径；敏感材料隔离/历史核查；推断标注 + DSP 估算）。核实：**7 成立 / 2 部分成立 / 0 不成立 → 需要整改**；用户选 **A+B（文档级 + 脚本级，不动固件/不改 canonical 哈希）**；C 固件级（P0-2b/c）排 rev-D。详见该 note §4/§4b。
 17. **审核整改 A+B 落地（2027-01-02）**：①`notes/risk-register.md` 重写 v2（删概率数字→定性；C1 归不可恢复；已知缺陷+未知项+敏感性）；README/HANDOVER §7/§8/§12.15 同步；速查 §6 补 `--execute`；新增 `notes/verification-matrix.md`（T1–T5 属旧 rev-C；rev-C‴ 待重跑 T1/T3/T4/T5）；XVI/XVII/roadmap 证据等级注。②`scripts/flash_and_watch.ps1` 重写（watcher 先行+目标绑定+退出码+`-SelfTest` 9/9）；`dfu_flash.py`（默认不自动恢复、回读失败退出码 3、`--paths` 自检、`UDP3II_DUMP` 路径解析）；`port_revc*.py` 改 `UDP3II_WORKSPACE`；新增 `scripts/README.md` 依赖清单。③r2 交接包（含凭据版 + 脱敏可分享版）。**固件与 canonical 未动**（DDF698FF…）。
+18. **外部审核第二轮（GPT6LUNA r2，2027-01-02，`notes/audit-review-r2-20270102.md`）**：审核对象=r2 可分享包；P0×4（监视误报：SUCCESS 遍历全 152A / FACTORY 遇任意 20B1 即返回 / 未绑定也算成功 / python 索引 0 未绑目标；dfu 3 被压成 FLASH_FAILED/2；超时只设 99 无 PID 状态；分享包 .git 残留 host blob）+ P1×3（复现基准仍是旧 rev-C + 旧 w2 + MISMATCH 不退非零；保证性措辞残留！四重验证全过/永远可回/不变砖/必然可回读/闭环确认；缺固件缺陷停止条件）。核实：全部成立 → 已按 **A+B** 整改（r3）：flash_and_watch v3（ContainerId 身份/目标绑定/退出码分相/超时未知/-WatchOnly/-SelfTest 18 用例）、dfu_flash（GetDeviceProperties 枚举 + --target-serial/--list-devices/回读不一致=4）、udp3ii_paths + 复现基准参数化、文档去保证措辞、risk-register §六停止条件、r3 可分享包无 .git 并复扫（IP/密码/私钥 0 命中）。**固件仍未动**（canonical 不变）。
 
 ---
 

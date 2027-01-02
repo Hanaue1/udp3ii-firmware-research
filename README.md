@@ -20,7 +20,7 @@
 | IV | 升级镜像 CRC（E2）算法破解；容量红线判定 → 转向源码重建路线 | ✅ |
 | V | **lib_xua 源码重建：云服务器构建环境全绿**（XTC 15.3.0 + 15 模块依赖树，5 配置 .xe 产出） | ✅ |
 | VI | 定制 XN 板文件（rev-A/rev-B）+ 实机验证 | ⚠️ rev-A 刷后 USB 静默（根因：TQ128 的 tile1 无引脚）；rev-B 对账发现端口错位，未刷 |
-| VII | **rev-C 交付**：端口表逐口对齐厂商 + 60s 看门狗自救 + 四重验证（xsim 行为/Ghidra 静态/构建复现 SHA256 逐位一致）+ HANDOVER 交接 | ✅ |
+| VII | **rev-C 交付**：端口表逐口对齐厂商 + 60s 看门狗自救 + 四重验证（xsim 行为/Ghidra 静态/构建复现 SHA256 逐位一致；☞ 这些验证属**旧 rev-C**，对 rev-C‴ 的适用性见 [`notes/verification-matrix.md`](notes/verification-matrix.md)）+ HANDOVER 交接 | ✅ |
 | VIII | 事无巨细 git 交接 + 历史脱敏（filter-repo 全历史重写，IP 零残留）+ 刷写保险栈硬化（L0 哈希闸门 / L2.5 回读 / 双 VID 判读） | ✅ |
 | IX~XII | parity 审计（DFU 态 PID 高危→修复）→ rev-C′；4F 控制位语义钉死 → rev-C″；F12 定案（ES9038 自由运行=原设计） | ✅ |
 | XIII | EP0 vendor 注入图谱（lib_xua VendorRequests weak 钩子，P4 前置） | ✅ |
@@ -28,8 +28,9 @@
 | XV | 等待期离线研究 7 项：datasheet 证 4F 非 DAC 配置线、DSP 桩构建实测（b1 +247B）、通道协议 opcode 清单、SPDIF RX / 768k 审计、0xE1 预览 | ✅ |
 | XVI | 等待期离线研究 6 项：tile0 侧 RPC 调用者定位、CRT 表无余槽、DSP 资源账、PEQ 定点原型（SNR 126.5/118.7 dB）、dbg_status 0xE1 写命令、工厂区对比（无 dump 关闭） | ✅ |
 | XVII | 剩余 5 项：tile1 服务 = UAC 时钟控制面代理（entity 0x28/0x29）、SPDIF RX 线程 0x41208 + 三档数据通路、F1 施工图、768k 补丁点清单、INF 无 bcdDevice（驱动无风险）+ 验收日速查 | ✅ |
-| XVIII | 降险研究：引导段反编译（无镜像级 fallback）+ flash 扫描机制确认 → **看门狗自愈终点 = 工厂区 Gustard 闭环**；v2 擦头设计排 rev-D | ✅ |
+| XVIII | 降险研究：引导段反编译（无镜像级 fallback）+ flash 扫描机制文档级确认 → 看门狗自愈终点**推定**为工厂区 Gustard（依据=静态+文档+1 次观察；条件/待验证见 verification-matrix）；v2 擦头设计排 rev-D | ✅ |
 | 审核 | 外部审核（GPT6LUNA）记录与逐项核实：9 项发现 → 7 成立 / 2 部分成立 / 0 不成立 → **需要整改**；已按用户选定 **A+B 整改**（文档级 + 主机脚本级，固件/canonical 未动）：风险登记 v2、版本×验证矩阵、证据标签、watcher 重写 + `-SelfTest`、dfu_flash 默认不自动恢复/回读失败码 3/`--paths` 自检 → [`notes/audit-review-20270102.md`](notes/audit-review-20270102.md) | ✅ A+B 完成 · C 排 rev-D |
+| 审核 r2 | 第二轮审核（GPT6LUNA，对象 r2 可分享包）核实全部成立 → 整改 r3（仍 A+B）：监视 v3（ContainerId 身份/目标绑定/退出码分相/超时未知/`-WatchOnly`/`-SelfTest` 18 例）、dfu_flash 设备绑定/`--list-devices`/回读不一致=4、复现基准参数化+路径统一、去保证性措辞、risk-register §六停止条件、r3 可分享包去 `.git` 并复扫 → [`notes/audit-review-r2-20270102.md`](notes/audit-review-r2-20270102.md) | ✅ 已整改 |
 | 📋 | 功能移植路线图（参考 JC 产品线；**电脑控台机 M-UI 里程碑立项**） | 规划中 |
 
 详细过程（全部七阶段、含坑清单）见 [`notes/`](notes/)。
@@ -64,7 +65,7 @@ HANDOVER.md            完整交接手册（新接手者必读）
 3. **设备端 LZ 解压器**（0x9fc6）：三 token 0xBA/0xA9/0xDF + `marker+0x00` 转义；输出基址 0x40000。
 4. **音频输出主循环**（tile0 0x40dac）：样本 `in(chanend)` → dp+0x3a54/0x3a58 双声道缓存 → 软件位反转 → PORT_1N/1O 位敲 I2S；模式机含 DoP 拼装（0x05/0xFA marker、32 帧切换）与 DSD native。
 5. **容量红线**：升级区 LZ 流上限 38884B，原厂已用 38838B——余量 46B，装不下任何 vendor case + DSP，故转向源码重建。
-6. **厂商端口表（对账①②）**：USB FLAG=1E/1F/1G、MCLK_IN=1M、BCLK/DSD_CLK=1P、LRCLK/DSD_DAC1=1N、数据=1O、MCLK_COUNT=16B（CRT 24-init 表 + 反编译同型匹配双证据）；rev-C 据此逐口对齐并内置 60s 看门狗自救，四重验证全过（见 `firmware-rev-c/`）。
+6. **厂商端口表（对账①②）**：USB FLAG=1E/1F/1G、MCLK_IN=1M、BCLK/DSD_CLK=1P、LRCLK/DSD_DAC1=1N、数据=1O、MCLK_COUNT=16B（CRT 24-init 表 + 反编译同型匹配双证据）；rev-C 据此逐口对齐并内置 60s 看门狗自救（四重验证属旧 rev-C 时代；rev-C‴ 的待重跑项见 [`notes/verification-matrix.md`](notes/verification-matrix.md)）。
 
 ## 功能移植路线图（P4 / rev-D / rev-E）
 

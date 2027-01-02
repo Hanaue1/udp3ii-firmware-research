@@ -31,9 +31,9 @@ python scripts\dfu_flash.py UDP-3ii_DFU只读探测\dump\udp3ii_fw_patchtest_crc
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\flash_and_watch.ps1 -Image .temp\udp3ii_revc4_dfu.bin
 ```
-判读：SUCCESS（≤5s 枚举保持）/ FACTORY（落回 Gustard）/ WATCHDOG?（t≈60–75s 消失且无新设备）/ CYCLING（目标设备 ~60s 周期复位）/ UNCLEAR / FAILED。
-- 脚本在 **2027-01-02 审核整改后**：watcher 先起、覆盖刷写前/中/后；目标设备 InstanceId 绑定；**退出码**：0=SUCCESS/FACTORY，2=dfu_flash 失败，3=需人工确认（CYCLING/WATCHDOG?/UNCLEAR），1=参数/哈希闸门拒绝；`-SelfTest` 离线自测判读逻辑（不碰设备）。
-- 日志自动落盘 `flash_watch_*.log`；L2.5 回读对账默认开启（`-NoVerifyDump` 可关）；回读失败时 dfu_flash 返回 **3**（结果未确认）。
+- 刷前绑定：默认自动绑定**唯一**的 VID_152A 设备；多台 → 加 `-TargetInstanceId <USB\VID_152A&PID_88E2\…>`；零台 → 停（除非显式 `-AllowUnbound`，判读一律待人工确认）。
+- 判读（退出码）：0=SUCCESS / FACTORY；1=参数或绑定拒绝；2=FLASH_FAILED / ARG_REFUSED / START_FAILED / FLASH_ERROR；3=READBACK_UNVERIFIED / CYCLING / WATCHDOG? / UNCLEAR；4=READBACK_MISMATCH；5=TIMEOUT_UNKNOWN（子进程可能仍在跑，**不要**再启动刷写；用 `Get-Process -Id <pid>` 看，或 `-WatchOnly` 继续观察）。
+- `-SelfTest` 离线自测判读逻辑（18 用例，不碰设备）；日志落盘 `flash_watch_*.log`；`-NoVerifyDump` 关闭回读对账；`-WatchOnly` 只观察。
 
 ## 4. SUCCESS 之后（P3 bring-up）
 
@@ -61,4 +61,4 @@ python scripts\dfu_flash.py --revert-factory --execute --yes    # 原厂固件�
 
 ## 7. 刷写日纪律
 
-台式机/交流电、系统不睡眠、设备直插主机口、刷写期间不动 USB；**一次失败即停看日志，不连续重试**——dfu_flash.py 已改为**默认不自动恢复**（需显式 `--auto-recover` 才刷回原厂 dump）；回读失败返回 3 = 结果未确认，需人工判读。
+台式机/交流电、系统不睡眠、设备直插主机口、刷写期间不动 USB；**一次失败即停看日志，不连续重试**——dfu_flash.py **默认不自动恢复**（需显式 `--auto-recover` 才刷回原厂 dump）；回读失败返回 3（未确认）、回读不一致返回 4，均需人工判读。

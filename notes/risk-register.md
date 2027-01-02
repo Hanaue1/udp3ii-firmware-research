@@ -85,7 +85,28 @@
 | 刷后完全静默且 5 分钟无周期行为 | C2 | 送修流程（已接受） |
 | ~60s 周期反复复位（CYCLING） | A 链失败（擦不动等） | 断电重上电一次；循环依旧 → 送修 / CH341A |
 
+## 六、停止条件（stop conditions，2027-01-02 审核 r2 P1-3）
+
+> **现状**：固件缺陷（看门狗 configured 后退出 / `flash_init` 失败仍复位 / 擦除终态未检查）**未修**，已排 rev-D。所有者接受该残余风险、保留 rev-C‴ 现状（不改镜像）。
+> **适用条件**：A / B / S′ 的恢复出口都依赖「实际 DFU 可达 + 擦除成功 + 复位生效」——任一不成立即无此出口。
+
+**开刷前（任一不满足 → 不刷）**
+1. 用户明确同意本次刷写（写前确认）。
+2. L1 canary 重演通过（枚举 + 出声）。
+3. canonical 哈希与 `ARTIFACTS.md` 一致（DDF698FF…）；`dfu_flash.py --paths` dump 解析 OK。
+4. 只有一个 VID_152A 目标设备（或已用 `-TargetInstanceId` 指定）；否则不刷。
+
+**刷写中 / 后（任一出现 → 立即停手，不连续重试）**
+5. `dfu_flash.py` 退出码 1（写失败）/ 4（回读不一致）→ 停、记录、人工判读。
+6. 监视判读 CYCLING / WATCHDOG? / UNCLEAR / TIMEOUT_UNKNOWN → 停，等人工确认。
+7. 设备在 configured 之后挂死（C1）→ 停，走送修流程。
+8. 设备静默且 5 分钟无周期行为（C2）→ 送修。
+
+**设计 / 研发阶段**
+9. 若实机证据否定「看门狗 60s 自愈 → 工厂区」链（擦除失败/复位无效等）→ 停用 rev-C 方案、重新评估。
+10. 固件一旦改动（任何 watchdog 错误分支修复）→ 新版本号 + 重新登记哈希 + 重跑对应验证矩阵项（T1/T3/T4/T5 等）。
+
 ## 附
 
 - v1 文本见 git 历史（commit `6490ced` 的 `notes/risk-register.md`）。
-- 本次修订依据：`notes/audit-review-20270102.md`（外部审核 GPT6LUNA 记录与核实）。
+- 本次修订依据：`notes/audit-review-20270102.md`（外部审核 GPT6LUNA 第一轮）与 `notes/audit-review-r2-20270102.md`（第二轮 r2）。
