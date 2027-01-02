@@ -19,10 +19,11 @@
 
 | 文件 | md5 | 说明 |
 |---|---|---|
-| `udp3ii.xn` | 48004d4beed3a089a908f9b6b5c048b8 | XN 板文件（21 行端口对齐，rev-C 终版） |
+| `udp3ii.xn` | 48004d4beed3a089a908f9b6b5c048b8 | XN 板文件（21 行端口对齐，rev-C 终版）。**rev-C″ 更新**：+`PORT_4F_CTRL`（tile0）→ md5 变为 d9fe94630e4c74099caa141ac0032664 |
 | `user_main.h` | 401bef7e378f37111b254fbd23481cb1 | USER_MAIN_CORES 尾部注入 WatchdogTask |
 | `watchdog.c` | b519ed57dd68df683f2729de128dd174 | `g_wd_host_configured` + `UserHostActive`（C 侧，覆盖 lib_xua weak 钩子） |
 | `watchdog.xc` | ccf9199d328d92d98b48ca9c04a9e203 | 看门狗任务（产线版，60s 窗口，asm ldw 读 flag） |
+| `hwctrl.xc` | 43f9986288797356307f839a2647493c | **rev-C″**：AudioHwConfig 覆写 → PORT_4F（bit0=44.1 族 / bit1=48 族 / bit3=DSD） |
 
 ## 目录
 
@@ -54,3 +55,13 @@
 - `lib_xua/src/core/endpoint0/xua_endpoint0.c`：`_XUA_ENABLE_BOS_DESC` 的 `#if XUA_DFU_EN` 分支 `(1)→(0)`（关 BOS/MSOS，bcdUSB 回 0x0200；该开关在源码里硬编码，只能改 .c）
 - 结果：`udp3ii_revc2_dfu.bin` 119808B，w2=`a6e9c3f7`，SHA256=`AD74834E81607E50D60E377FBB7449CA2E630583EA3209A870B70AE3431C2E72`；tile0 44372→b1 30885/38884
 - 旧 rev-C（9AAE8A1E…）已废弃勿刷；见 ARTIFACTS.md
+
+## rev-C″（2027-01-02 4F 家族选择修复后，当前 canonical）
+
+在 rev-C′ 基础上按 `notes` 阶段 XI 续（0x40aa4 钩子反编译）补齐 **PORT_4F 控制位**：
+
+- `udp3ii.xn`：tile0 加 `<Port Location="XS1_PORT_4F" Name="PORT_4F_CTRL"/>`（与 16B 的 MCLK_COUNT 同脚别名——xcommon 构建无报错，与厂商同用两者的情形一致）
+- `hwctrl.xc`（新）：覆写 lib_xua weak 钩子 `AudioHwConfig(samFreq, mClk, dsdMode, …)`（xua_audiohub.xc:929 每次采样率/模式变化调用 = vendor 0x40aa4 对应物）：
+  `fam44 = (45158400 % samFreq == 0)`（vendor「44100<<10 能被当前率整除」判族）；`bit0=fam44, bit1=!fam44, bit3=(dsdMode==1||2)`；`peek(p_4f)` 读-改-写
+- 结果：`udp3ii_revc3_dfu.bin` 119808B，w2=`8462ee4c`，SHA256=`84C8BB03BF647BAC6FB6640E0FAB7919F117786AA00E59FAAA5E207164B020E2`；tile0 44568→b1 31004/38884
+- rev-C′（AD74834E…）已废弃勿刷

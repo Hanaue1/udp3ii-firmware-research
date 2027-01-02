@@ -546,3 +546,14 @@
 3. **4F 位语义（vendor 实际行为）**：bit0(mask1)=44.1 族置 1 否则 0；bit1(mask2)=48 族置 1 否则 0；bit3(mask8)=dsdMode∈{1:DoP,2:DSD native} 置 1 / PCM 清 0；bit2(mask4) 未见。→ 强烈指向**采样率家族选择（时钟 mux/晶振切换）+ DAC DSD 模式**控制线。
 4. **★ 对 rev-C 的新发现缺口（F1 子项）**：rev-C 的 XN **没有声明 PORT_4F**，lib_xua 默认 AudioHwConfig() 是空 weak 实现 → 我们**不驱动家族选择位**。若 4F 真是 22.5792/24.576 双晶振 mux 选择 → rev-C 只可能一个族锁定正确（另一族变调/失锁）。rev-C′ 之前没暴露的新风险。
 5. 修复路径已找到：lib_xua `AudioHwConfig(samFreq, mClk, dsdMode, …)`（`src/core/user/audiohw/audiohw.c` weak，xua_audiohub.xc:929 调用）= vendor 0x40aa4 的精确对应物 → 覆写它按上面语义驱动 PORT_4F（XN 声明 4F）→ 与厂商逐位一致。待决策：rev-C″（现在做）还是 bring-up 实测确认（示波器量 1M/晶振/4F 脚）再做。
+
+### 阶段 XII：rev-C″ — PORT_4F 家族选择驱动落地（2027-01-02 续7）
+按阶段 XI 续发现执行 rev-C″（只加 4F 驱动，watchdog/parity 不动）：
+1. XN 加 `PORT_4F_CTRL`（tile0，`XS1_PORT_4F`）。注意 4F 4 脚 X0D28–31 与 16B bit2–5 同脚（pkg priority 4F=0 / 16B=2）；xcommon 构建**无冲突报错**，约束检查 PASS——与厂商同时用两口的实际配置一致。
+2. 新文件 src/extensions/hwctrl.xc：覆写 lib_xua weak 钩子 `AudioHwConfig(samFreq, mClk, dsdMode, sampRes_DAC, sampRes_ADC)`（xua_audiohub.xc:929 每次率/模式变化调用=0x40aa4 对应物）：
+   - `fam44 = samFreq && (45158400 % samFreq == 0)`（复刻 vendor 44100<<10 整除判族）
+   - ctrl_mask(1, fam44); ctrl_mask(2, !fam44); ctrl_mask(8, dsdMode==1 || dsdMode==2)（DSD_MODE 数值 0/1/2 = vendor 一致）
+   - `peek(p_4f)` 读-改-写（xs1.h `unsigned peek(void port)`）
+3. 重建：2533816B .xe md5 3d7595a5c3d0e5ed127e19becea3ace0；ELF 复验：AudioHwConfig/AudioHwInit/WatchdogTask/UserHostActive 符号在、描述符仍 rev-C′ 值（bcdUSB 0200/bcdDev 0212/DFU PID 88E2）✓
+4. port：tile0 44568→b1 31004/38884；w2=8462ee4c；**udp3ii_revc3_dfu.bin 119808B SHA256=84C8BB03BF647BAC6FB6640E0FAB7919F117786AA00E59FAAA5E207164B020E2**；锚点过。
+5. 登记：ARTIFACTS（canonical=revc3）、HANDOVER §0/§5.3/§6/§7/§12.7、flash 闸门表换 udp3ii_revc3_dfu.bin 条目（revc2 撤档）、firmware-rev-c 加 hwctrl.xc + xn 更新 + README。旧 revc2（rev-C′）弃用。
